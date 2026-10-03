@@ -230,6 +230,32 @@ fn list_project_directory(root: &str, requested: Option<&str>) -> Result<Value, 
     }))
 }
 
+fn resolve_project_file(root: &str, requested: &str) -> Result<String, String> {
+    if requested.trim().is_empty() {
+        return Err("file path is required".to_string());
+    }
+
+    let root = dunce::canonicalize(Path::new(root))
+        .map_err(|error| format!("cannot open project {root}: {error}"))?;
+    if !root.is_dir() {
+        return Err("saved project path is not a directory".to_string());
+    }
+
+    let file = dunce::canonicalize(Path::new(requested))
+        .map_err(|error| format!("cannot open {requested}: {error}"))?;
+    if !file.starts_with(&root) {
+        return Err("requested file is outside the open project".to_string());
+    }
+
+    let metadata = fs::metadata(&file)
+        .map_err(|error| format!("cannot inspect {}: {error}", file.display()))?;
+    if !metadata.is_file() {
+        return Err("Open in Editor requires a regular file".to_string());
+    }
+
+    Ok(file.to_string_lossy().into_owned())
+}
+
 fn dispatch(
     request: &HostRequest,
     host_call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
@@ -275,6 +301,50 @@ fn dispatch(
             };
             let requested = request.params.get("path").and_then(Value::as_str);
             list_project_directory(&root, requested)
+        }
+        "integration.status" => {
+            let result = host_call(
+                "plugin.available",
+                json!({ "pluginId": "remotehand.editor" }),
+            )?;
+            Ok(json!({
+                "editorAvailable": result
+                    .get("available")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            }))
+        }
+        "integration.open-editor" => {
+            #[derive(Deserialize)]
+            struct Params {
+                path: String,
+            }
+            let params: Params = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid Open in Editor request: {error}"))?;
+            let Some(root) = saved_project_path(host_call)? else {
+                return Err("no project is open".to_string());
+            };
+            let canonical = resolve_project_file(&root, &params.path)?;
+            let available = host_call(
+                "plugin.available",
+                json!({ "pluginId": "remotehand.editor" }),
+            )?
+            .get("available")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+            if !available {
+                return Err("RemoteHand Editor is not installed or enabled".to_string());
+            }
+
+            host_call(
+                "plugin.open_panel",
+                json!({
+                    "pluginId": "remotehand.editor",
+                    "panelId": "editor",
+                    "context": { "path": canonical }
+                }),
+            )?;
+            Ok(json!({ "opened": true }))
         }
         method => Err(format!("unsupported plugin method: {method}")),
     }
@@ -526,6 +596,97 @@ mod tests {
 
         let error = dispatch(&req, &mut host_call).expect_err("outside path must fail");
         assert_eq!(error, "requested folder is outside the open project");
+
+        fs::remove_dir_all(root).expect("remove root test directory");
+        fs::remove_dir_all(outside).expect("remove outside test directory");
+    }
+
+    #[test]
+    fn integration_status_reflects_editor_availability() {
+        let mut available_call = |method: &str, params: Value| {
+            assert_eq!(method, "plugin.available");
+            assert_eq!(params, json!({ "pluginId": "remotehand.editor" }));
+            Ok(json!({ "available": true }))
+        };
+
+        let result =
+            dispatch(&request("integration.status"), &mut available_call).expect("status");
+        assert_eq!(result, json!({ "editorAvailable": true }));
+    }
+
+    #[test]
+    fn open_editor_revalidates_project_file_and_routes_context() {
+        let root = test_directory("open-editor");
+        let file = root.join("README.md");
+        fs::write(&file, "# Project").expect("write file");
+
+        let saved = root.to_string_lossy().into_owned();
+        let requested = file.to_string_lossy().into_owned();
+        let expected = dunce::canonicalize(&file)
+            .expect("canonicalize file")
+            .to_string_lossy()
+            .into_owned();
+
+        let mut req = request("integration.open-editor");
+        req.params = json!({ "path": requested });
+
+        let mut calls = Vec::<String>::new();
+        let mut host_call = |method: &str, params: Value| {
+            calls.push(method.to_string());
+            match method {
+                "storage.get" => Ok(json!({
+                    "value": {
+                        "lastProjectPath": saved
+                    }
+                })),
+                "plugin.available" => {
+                    assert_eq!(params, json!({ "pluginId": "remotehand.editor" }));
+                    Ok(json!({ "available": true }))
+                }
+                "plugin.open_panel" => {
+                    assert_eq!(params["pluginId"], "remotehand.editor");
+                    assert_eq!(params["panelId"], "editor");
+                    assert_eq!(params["context"]["path"], expected);
+                    Ok(json!({ "opened": true }))
+                }
+                other => Err(format!("unexpected host method: {other}")),
+            }
+        };
+
+        let result = dispatch(&req, &mut host_call).expect("open editor");
+        assert_eq!(result, json!({ "opened": true }));
+        assert_eq!(
+            calls,
+            vec!["storage.get", "plugin.available", "plugin.open_panel"]
+        );
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn open_editor_rejects_file_outside_project_root() {
+        let root = test_directory("editor-boundary-root");
+        let outside = test_directory("editor-boundary-outside");
+        let outside_file = outside.join("outside.bin");
+        fs::write(&outside_file, [1u8, 2, 3]).expect("write outside file");
+
+        let saved = root.to_string_lossy().into_owned();
+        let requested = outside_file.to_string_lossy().into_owned();
+
+        let mut req = request("integration.open-editor");
+        req.params = json!({ "path": requested });
+
+        let mut host_call = |method: &str, _params: Value| {
+            assert_eq!(method, "storage.get");
+            Ok(json!({
+                "value": {
+                    "lastProjectPath": saved
+                }
+            }))
+        };
+
+        let error = dispatch(&req, &mut host_call).expect_err("outside file must fail");
+        assert_eq!(error, "requested file is outside the open project");
 
         fs::remove_dir_all(root).expect("remove root test directory");
         fs::remove_dir_all(outside).expect("remove outside test directory");
