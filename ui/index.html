@@ -690,10 +690,9 @@
 
         const pasted = result.items || [];
         if (clipboardMode === "cut") {
-          for (let index = 0; index < Math.min(sourceEntries.length, pasted.length); index += 1) {
-            const source = sourceEntries[index];
-            const target = pasted[index];
-            if (source.kind === "directory" && target.path) {
+          for (const target of pasted) {
+            const source = sourceEntries.find((entry) => entry.path === target.sourcePath);
+            if (source?.kind === "directory" && target.path) {
               remapExpandedPaths(source.path, target.path);
             }
           }
