@@ -149,20 +149,9 @@
       min-width: max-content;
     }
     .tree ul {
-      position: relative;
       margin: 0;
       padding-left: var(--tree-indent);
       list-style: none;
-    }
-    .tree ul::before {
-      content: "";
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      left: 8px;
-      border-left: 1px solid var(--remotehand-border);
-      opacity: .55;
-      pointer-events: none;
     }
     .node-row {
       height: 28px;
@@ -202,9 +191,21 @@
     .twisty.placeholder { cursor: default; visibility: hidden; }
     .icon {
       width: 17px;
+      height: 17px;
       flex: 0 0 17px;
-      text-align: center;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       color: var(--remotehand-muted-text);
+    }
+    .icon svg {
+      width: 15px;
+      height: 15px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
     }
     .node-name { white-space: nowrap; color: var(--remotehand-text); }
     .filter-path {
@@ -641,9 +642,13 @@
     }
 
     function leafIcon(kind) {
-      if (kind === "directory") return "▣";
-      if (kind === "symlink") return "↗";
-      return "·";
+      if (kind === "directory") {
+        return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h6l2 2h9v9.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>';
+      }
+      if (kind === "symlink") {
+        return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16 16 8"/><path d="M10 8h6v6"/><path d="M5 5h6M5 5v14h14v-6"/></svg>';
+      }
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5"/></svg>';
     }
 
     async function openInEditor(entry) {
@@ -899,7 +904,7 @@
 
       const icon = document.createElement("span");
       icon.className = "icon";
-      icon.textContent = leafIcon(entry.kind);
+      icon.innerHTML = leafIcon(entry.kind);
 
       const name = document.createElement("span");
       name.className = "node-name";
@@ -1016,7 +1021,7 @@
 
       const icon = document.createElement("span");
       icon.className = "icon";
-      icon.textContent = leafIcon(entry.kind);
+      icon.innerHTML = leafIcon(entry.kind);
 
       const name = document.createElement("span");
       name.className = "node-name";
