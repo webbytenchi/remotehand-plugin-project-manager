@@ -163,6 +163,7 @@
       outline: 1px solid var(--remotehand-accent-border);
       outline-offset: -1px;
     }
+    .node-row.cut { opacity: .58; }
     .node-row:focus-visible {
       outline: 1px solid var(--remotehand-accent-border);
       outline-offset: -1px;
@@ -393,7 +394,12 @@
     let projectPath = null;
     let selectedRow = null;
     let selectedEntry = null;
+    const selectedEntries = new Map();
+    let selectionAnchorPath = null;
+    let pendingSelectionPaths = new Set();
     let pendingSelectedPath = null;
+    let clipboardMode = null;
+    let clipboardEntries = [];
     let pendingScrollTop = 0;
     let restoreScrollTimer = null;
     let stateSaveTimer = null;
@@ -511,13 +517,111 @@
       }, 180);
     }
 
-    function selectEntry(row, entry, persist = true) {
-      if (selectedRow && selectedRow !== row) selectedRow.classList.remove("selected");
-      selectedRow = row;
-      selectedEntry = entry;
-      pendingSelectedPath = entry?.path || null;
-      if (row) row.classList.add("selected");
+    function visibleRows() {
+      return Array.from(tree.querySelectorAll(".node-row")).filter((row) => row.offsetParent !== null);
+    }
+
+    function applySelectionStyles() {
+      for (const row of tree.querySelectorAll(".node-row")) {
+        row.classList.toggle("selected", selectedEntries.has(row.dataset.path));
+        row.classList.toggle(
+          "cut",
+          clipboardMode === "cut" && clipboardEntries.some((entry) => entry.path === row.dataset.path)
+        );
+      }
+    }
+
+    function syncPrimarySelection(entry = null, row = null) {
+      selectedEntry = entry || selectedEntries.values().next().value || null;
+      selectedRow = row || (selectedEntry
+        ? tree.querySelector('.node-row[data-path="' + CSS.escape(selectedEntry.path) + '"]')
+        : null);
+      pendingSelectedPath = selectedEntry?.path || null;
+    }
+
+    function clearSelection(persist = true) {
+      selectedEntries.clear();
+      selectedEntry = null;
+      selectedRow = null;
+      pendingSelectedPath = null;
+      selectionAnchorPath = null;
+      applySelectionStyles();
       if (persist) scheduleUiStateSave();
+    }
+
+    function selectOnly(row, entry, persist = true) {
+      selectedEntries.clear();
+      selectedEntries.set(entry.path, entry);
+      selectionAnchorPath = entry.path;
+      syncPrimarySelection(entry, row);
+      applySelectionStyles();
+      if (persist) scheduleUiStateSave();
+    }
+
+    function handleSelection(event, row, entry) {
+      const toggle = event.ctrlKey || event.metaKey;
+      const rows = visibleRows();
+
+      if (event.shiftKey && selectionAnchorPath) {
+        const anchorIndex = rows.findIndex((candidate) => candidate.dataset.path === selectionAnchorPath);
+        const currentIndex = rows.indexOf(row);
+        if (anchorIndex >= 0 && currentIndex >= 0) {
+          if (!toggle) selectedEntries.clear();
+          const start = Math.min(anchorIndex, currentIndex);
+          const end = Math.max(anchorIndex, currentIndex);
+          for (let index = start; index <= end; index += 1) {
+            const candidate = rows[index];
+            if (candidate._entry) selectedEntries.set(candidate._entry.path, candidate._entry);
+          }
+          syncPrimarySelection(entry, row);
+          applySelectionStyles();
+          scheduleUiStateSave();
+          return;
+        }
+      }
+
+      if (toggle) {
+        if (selectedEntries.has(entry.path)) {
+          selectedEntries.delete(entry.path);
+          syncPrimarySelection();
+        } else {
+          selectedEntries.set(entry.path, entry);
+          syncPrimarySelection(entry, row);
+        }
+        selectionAnchorPath = entry.path;
+        applySelectionStyles();
+        scheduleUiStateSave();
+        return;
+      }
+
+      selectOnly(row, entry);
+    }
+
+    function selectedList() {
+      return Array.from(selectedEntries.values());
+    }
+
+    function selectAllVisible() {
+      const rows = visibleRows();
+      selectedEntries.clear();
+      for (const row of rows) {
+        if (row._entry) selectedEntries.set(row._entry.path, row._entry);
+      }
+      const first = rows.find((row) => row._entry);
+      if (first) {
+        selectionAnchorPath = first._entry.path;
+        syncPrimarySelection(first._entry, first);
+      } else {
+        syncPrimarySelection();
+      }
+      applySelectionStyles();
+      scheduleUiStateSave();
+    }
+
+    function isTextInput(target) {
+      return target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.isContentEditable;
     }
 
     function leafIcon(kind) {
@@ -535,8 +639,76 @@
       }
     }
 
+    function parentPath(path) {
+      if (!path) return projectPath;
+      const slash = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+      return slash > 0 ? path.slice(0, slash) : projectPath;
+    }
+
     function createParentForToolbar() {
       return selectedEntry && selectedEntry.kind === "directory" ? selectedEntry.path : projectPath;
+    }
+
+    function pasteDestination() {
+      if (selectedEntry?.kind === "directory") return selectedEntry.path;
+      if (selectedEntry?.path) return parentPath(selectedEntry.path);
+      return projectPath;
+    }
+
+    function setInternalClipboard(mode) {
+      const items = selectedList().filter((entry) =>
+        entry.kind === "file" || entry.kind === "directory"
+      );
+      if (!items.length) return;
+      clipboardMode = mode;
+      clipboardEntries = items.map((entry) => ({ ...entry }));
+      applySelectionStyles();
+    }
+
+    function pruneExpandedPaths(paths) {
+      for (const expanded of Array.from(expandedPaths)) {
+        if (paths.some((path) =>
+          expanded === path ||
+          expanded.startsWith(path + "\\") ||
+          expanded.startsWith(path + "/")
+        )) {
+          expandedPaths.delete(expanded);
+        }
+      }
+    }
+
+    async function pasteClipboard() {
+      if (!projectPath || !clipboardEntries.length || !clipboardMode) return;
+      const destination = pasteDestination();
+      try {
+        const sourceEntries = clipboardEntries.map((entry) => ({ ...entry }));
+        const result = await request("project.paste", {
+          paths: sourceEntries.map((entry) => entry.path),
+          destination,
+          cut: clipboardMode === "cut"
+        });
+
+        const pasted = result.items || [];
+        if (clipboardMode === "cut") {
+          for (let index = 0; index < Math.min(sourceEntries.length, pasted.length); index += 1) {
+            const source = sourceEntries[index];
+            const target = pasted[index];
+            if (source.kind === "directory" && target.path) {
+              remapExpandedPaths(source.path, target.path);
+            }
+          }
+          clipboardMode = null;
+          clipboardEntries = [];
+        }
+
+        const selectedPaths = pasted.map((entry) => entry.path).filter(Boolean);
+        await refreshCurrentView(selectedPaths);
+      } catch (error) {
+        await showMessageDialog(
+          clipboardMode === "cut" ? "Move Items" : "Copy Items",
+          "Could not paste selection: " + String(error)
+        );
+      }
     }
 
     function remapExpandedPaths(oldPath, newPath) {
@@ -552,11 +724,15 @@
       }
     }
 
-    async function refreshCurrentView(selectPath = null) {
-      if (selectPath) pendingSelectedPath = selectPath;
+    async function refreshCurrentView(selectPaths = null) {
+      const paths = Array.isArray(selectPaths)
+        ? selectPaths
+        : (typeof selectPaths === "string" ? [selectPaths] : selectedList().map((entry) => entry.path));
+      pendingSelectionPaths = new Set(paths.filter(Boolean));
+      pendingSelectedPath = paths[0] || pendingSelectedPath;
       const query = filterInput.value.trim();
-      if (query) await renderFilterResults(query, selectPath);
-      else await loadProjectTree(projectPath, { selectPath });
+      if (query) await renderFilterResults(query, paths[0] || null);
+      else await loadProjectTree(projectPath, { selectPaths: paths });
     }
 
     async function createEntry(kind, parent) {
@@ -569,7 +745,7 @@
           parent,
           name
         });
-        await refreshCurrentView(result.path || null);
+        await refreshCurrentView(result.path ? [result.path] : []);
       } catch (error) {
         await showMessageDialog("Create " + label, "Could not create " + label + ": " + String(error));
       }
@@ -582,23 +758,32 @@
       try {
         const result = await request("project.rename", { path: entry.path, name });
         if (entry.kind === "directory" && result.path) remapExpandedPaths(entry.path, result.path);
-        await refreshCurrentView(result.path || null);
+        await refreshCurrentView(result.path ? [result.path] : []);
       } catch (error) {
         await showMessageDialog("Rename", "Could not rename item: " + String(error));
       }
     }
 
-    async function deleteEntry(entry) {
-      if (!entry) return;
-      const confirmed = await showConfirmDialog("Delete", 'Move "' + entry.name + '" to Recycle Bin/Trash?');
+    async function deleteSelection() {
+      const items = selectedList();
+      if (!items.length) return;
+      const message = items.length === 1
+        ? 'Move "' + items[0].name + '" to Recycle Bin/Trash?'
+        : "Move " + items.length + " selected items to Recycle Bin/Trash?";
+      const confirmed = await showConfirmDialog("Delete", message);
       if (!confirmed) return;
+
       try {
-        await request("project.delete", { path: entry.path });
-        expandedPaths.delete(entry.path);
+        const paths = items.map((entry) => entry.path);
+        if (items.length === 1) await request("project.delete", { path: paths[0] });
+        else await request("project.delete-many", { paths });
+        pruneExpandedPaths(paths);
+        pendingSelectionPaths.clear();
         pendingSelectedPath = null;
-        await refreshCurrentView();
+        clearSelection(false);
+        await refreshCurrentView([]);
       } catch (error) {
-        await showMessageDialog("Delete", "Could not delete item: " + String(error));
+        await showMessageDialog("Delete", "Could not delete selection: " + String(error));
       }
     }
 
@@ -633,23 +818,40 @@
       event.preventDefault();
       event.stopPropagation();
       closeRecentMenu();
-      selectEntry(row, entry);
-      contextMenu.replaceChildren();
 
-      if (entry.kind === "file") {
+      if (!selectedEntries.has(entry.path)) selectOnly(row, entry);
+      else {
+        syncPrimarySelection(entry, row);
+        applySelectionStyles();
+      }
+
+      contextMenu.replaceChildren();
+      const items = selectedList();
+      const single = items.length === 1;
+
+      if (single && entry.kind === "file") {
         contextMenu.append(menuItem("Open in Editor", () => openInEditor(entry)));
         contextMenu.append(separator());
       }
-      if (entry.kind === "directory") {
+      if (single && entry.kind === "directory") {
         contextMenu.append(menuItem("New File", () => createEntry("file", entry.path)));
         contextMenu.append(menuItem("New Folder", () => createEntry("folder", entry.path)));
         contextMenu.append(separator());
       }
 
-      contextMenu.append(menuItem("Rename", () => renameEntry(entry)));
-      contextMenu.append(menuItem("Delete", () => deleteEntry(entry)));
+      contextMenu.append(menuItem(items.length > 1 ? "Copy " + items.length + " Items" : "Copy", () => setInternalClipboard("copy")));
+      contextMenu.append(menuItem(items.length > 1 ? "Cut " + items.length + " Items" : "Cut", () => setInternalClipboard("cut")));
+      if (clipboardEntries.length) {
+        contextMenu.append(menuItem("Paste", () => pasteClipboard()));
+      }
       contextMenu.append(separator());
-      contextMenu.append(menuItem("Copy Path", () => copyPath(entry)));
+
+      if (single) contextMenu.append(menuItem("Rename", () => renameEntry(entry)));
+      contextMenu.append(menuItem(items.length > 1 ? "Delete " + items.length + " Items" : "Delete", () => deleteSelection()));
+      if (single) {
+        contextMenu.append(separator());
+        contextMenu.append(menuItem("Copy Path", () => copyPath(entry)));
+      }
 
       contextMenu.hidden = false;
       const width = contextMenu.offsetWidth;
@@ -659,8 +861,10 @@
     }
 
     function maybeRestoreSelection(row, entry) {
-      if (pendingSelectedPath && entry.path === pendingSelectedPath) {
-        selectEntry(row, entry, false);
+      if (pendingSelectionPaths.has(entry.path) || (pendingSelectionPaths.size === 0 && pendingSelectedPath === entry.path)) {
+        selectedEntries.set(entry.path, entry);
+        if (!selectedEntry || pendingSelectedPath === entry.path) syncPrimarySelection(entry, row);
+        applySelectionStyles();
       }
     }
 
@@ -670,6 +874,8 @@
       row.className = "node-row";
       row.title = entry.path;
       row.tabIndex = 0;
+      row.dataset.path = entry.path;
+      row._entry = entry;
 
       const twisty = document.createElement("button");
       twisty.type = "button";
@@ -688,22 +894,22 @@
       item.append(row);
       maybeRestoreSelection(row, entry);
 
-      row.addEventListener("click", () => {
+      row.addEventListener("click", (event) => {
         closeTransientMenus();
-        selectEntry(row, entry);
+        handleSelection(event, row, entry);
         row.focus();
       });
       row.addEventListener("contextmenu", (event) => showContextMenu(event, row, entry));
       row.addEventListener("keydown", async (event) => {
         if (event.key !== "Enter") return;
         event.preventDefault();
-        selectEntry(row, entry);
+        selectOnly(row, entry);
         if (entry.kind === "file") await openInEditor(entry);
         else if (entry.kind === "directory") twisty.click();
       });
       row.addEventListener("dblclick", async (event) => {
         if (event.target === twisty) return;
-        selectEntry(row, entry);
+        selectOnly(row, entry);
         if (entry.kind === "file") await openInEditor(entry);
         else if (entry.kind === "directory") twisty.click();
       });
@@ -769,7 +975,7 @@
       twisty.addEventListener("click", async (event) => {
         event.stopPropagation();
         closeTransientMenus();
-        selectEntry(row, entry);
+        if (!selectedEntries.has(entry.path)) selectOnly(row, entry);
         await setExpanded(!expanded, true);
       });
 
@@ -786,6 +992,8 @@
       row.className = "node-row";
       row.title = entry.path;
       row.tabIndex = 0;
+      row.dataset.path = entry.path;
+      row._entry = entry;
 
       const spacer = document.createElement("span");
       spacer.className = "twisty placeholder";
@@ -807,20 +1015,20 @@
       item.append(row);
       maybeRestoreSelection(row, entry);
 
-      row.addEventListener("click", () => {
+      row.addEventListener("click", (event) => {
         closeTransientMenus();
-        selectEntry(row, entry);
+        handleSelection(event, row, entry);
         row.focus();
       });
       row.addEventListener("contextmenu", (event) => showContextMenu(event, row, entry));
       row.addEventListener("dblclick", async () => {
-        selectEntry(row, entry);
+        selectOnly(row, entry);
         if (entry.kind === "file") await openInEditor(entry);
       });
       row.addEventListener("keydown", async (event) => {
         if (event.key === "Enter" && entry.kind === "file") {
           event.preventDefault();
-          selectEntry(row, entry);
+          selectOnly(row, entry);
           await openInEditor(entry);
         }
       });
@@ -835,11 +1043,13 @@
         expandedPaths.clear();
         for (const path of state.expandedPaths || []) expandedPaths.add(path);
         pendingSelectedPath = state.selectedPath || null;
+        pendingSelectionPaths = pendingSelectedPath ? new Set([pendingSelectedPath]) : new Set();
         pendingScrollTop = Number.isFinite(state.scrollTop) ? state.scrollTop : 0;
       } catch (error) {
         console.warn("Project Manager UI state restore failed:", error);
         expandedPaths.clear();
         pendingSelectedPath = null;
+        pendingSelectionPaths.clear();
         pendingScrollTop = 0;
       } finally {
         restoringState = false;
@@ -856,9 +1066,18 @@
     async function loadProjectTree(path, options = {}) {
       if (!path) return;
       const projectChanged = projectPath !== path;
+      if (projectChanged) {
+        clipboardMode = null;
+        clipboardEntries = [];
+        pendingSelectionPaths.clear();
+      }
       projectPath = path;
       if (options.restoreUiState || projectChanged) await restoreProjectUiState();
-      if (options.selectPath) pendingSelectedPath = options.selectPath;
+      const requestedPaths = options.selectPaths || (options.selectPath ? [options.selectPath] : []);
+      if (requestedPaths.length) {
+        pendingSelectionPaths = new Set(requestedPaths);
+        pendingSelectedPath = requestedPaths[0];
+      }
 
       projectName.textContent = basename(path);
       projectName.title = path;
@@ -869,6 +1088,7 @@
       tree.replaceChildren();
       selectedRow = null;
       selectedEntry = null;
+      selectedEntries.clear();
       closeTransientMenus();
       setProjectControls(true);
 
@@ -900,12 +1120,16 @@
     async function renderFilterResults(query, selectPath = null) {
       if (!projectPath) return;
       const generation = ++filterGeneration;
-      if (selectPath) pendingSelectedPath = selectPath;
+      if (selectPath) {
+        pendingSelectedPath = selectPath;
+        if (pendingSelectionPaths.size === 0) pendingSelectionPaths = new Set([selectPath]);
+      }
       tree.hidden = false;
       treeEmpty.hidden = true;
       tree.replaceChildren();
       selectedRow = null;
       selectedEntry = null;
+      selectedEntries.clear();
 
       const loading = document.createElement("li");
       loading.className = "loading";
@@ -1109,10 +1333,41 @@
       if (!recentMenu.contains(event.target) && event.target !== recentButton) closeRecentMenu();
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        if (!modalBackdrop.hidden) closeModal(null);
-        else closeTransientMenus();
+      if (!modalBackdrop.hidden) {
+        if (event.key === "Escape") closeModal(null);
+        return;
       }
+
+      if (!isTextInput(event.target) && projectPath) {
+        const key = event.key.toLowerCase();
+        if ((event.ctrlKey || event.metaKey) && key === "a") {
+          event.preventDefault();
+          selectAllVisible();
+          return;
+        }
+        if ((event.ctrlKey || event.metaKey) && key === "c" && selectedEntries.size) {
+          event.preventDefault();
+          setInternalClipboard("copy");
+          return;
+        }
+        if ((event.ctrlKey || event.metaKey) && key === "x" && selectedEntries.size) {
+          event.preventDefault();
+          setInternalClipboard("cut");
+          return;
+        }
+        if ((event.ctrlKey || event.metaKey) && key === "v" && clipboardEntries.length) {
+          event.preventDefault();
+          void pasteClipboard();
+          return;
+        }
+        if (event.key === "Delete" && selectedEntries.size) {
+          event.preventDefault();
+          void deleteSelection();
+          return;
+        }
+      }
+
+      if (event.key === "Escape") closeTransientMenus();
     });
 
     setProjectControls(false);
