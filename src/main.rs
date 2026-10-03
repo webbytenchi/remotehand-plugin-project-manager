@@ -542,6 +542,133 @@ fn delete_project_entry(root: &str, requested: &str) -> Result<Value, String> {
     Ok(json!({ "deleted": true }))
 }
 
+fn normalize_project_sources(root: &str, requested: &[String]) -> Result<Vec<PathBuf>, String> {
+    if requested.is_empty() {
+        return Err("at least one project item is required".to_string());
+    }
+    if requested.len() > 500 {
+        return Err("too many project items selected".to_string());
+    }
+
+    let mut sources = Vec::<PathBuf>::new();
+    for path in requested {
+        let resolved = resolve_project_entry(root, path)?;
+        let metadata = fs::symlink_metadata(&resolved)
+            .map_err(|error| format!("cannot inspect {}: {error}", resolved.display()))?;
+        if metadata.file_type().is_symlink() || (!metadata.is_file() && !metadata.is_dir()) {
+            return Err(format!(
+                "copy, cut, and batch delete support regular files and folders only: {}",
+                resolved.display()
+            ));
+        }
+        if !sources.contains(&resolved) {
+            sources.push(resolved);
+        }
+    }
+
+    sources.sort_by_key(|path| path.components().count());
+    let mut normalized = Vec::<PathBuf>::new();
+    for source in sources {
+        if normalized.iter().any(|parent| source.starts_with(parent)) {
+            continue;
+        }
+        normalized.push(source);
+    }
+    Ok(normalized)
+}
+
+fn copy_directory_recursive(source: &Path, target: &Path) -> Result<(), String> {
+    fs::create_dir(target)
+        .map_err(|error| format!("cannot create {}: {error}", target.display()))?;
+
+    for entry in fs::read_dir(source)
+        .map_err(|error| format!("cannot read {}: {error}", source.display()))?
+    {
+        let entry = entry.map_err(|error| format!("cannot read folder entry: {error}"))?;
+        let source_path = entry.path();
+        let target_path = target.join(entry.file_name());
+        let metadata = fs::symlink_metadata(&source_path)
+            .map_err(|error| format!("cannot inspect {}: {error}", source_path.display()))?;
+
+        if metadata.file_type().is_symlink() {
+            return Err(format!(
+                "copying symbolic links is not supported: {}",
+                source_path.display()
+            ));
+        } else if metadata.is_dir() {
+            copy_directory_recursive(&source_path, &target_path)?;
+        } else if metadata.is_file() {
+            fs::copy(&source_path, &target_path)
+                .map_err(|error| format!("cannot copy {}: {error}", source_path.display()))?;
+        } else {
+            return Err(format!("unsupported project item: {}", source_path.display()));
+        }
+    }
+    Ok(())
+}
+
+fn paste_project_entries(
+    root: &str,
+    requested: &[String],
+    destination: &str,
+    cut: bool,
+) -> Result<Value, String> {
+    let root_path = canonical_project_root(root)?;
+    let destination = resolve_project_directory(root, destination)?;
+    let sources = normalize_project_sources(root, requested)?;
+
+    let mut operations = Vec::<(PathBuf, PathBuf, bool)>::new();
+    for source in sources {
+        let name = source
+            .file_name()
+            .ok_or_else(|| "cannot paste the project root".to_string())?;
+        let target = destination.join(name);
+        if target.exists() {
+            return Err(format!("already exists: {}", target.display()));
+        }
+
+        let metadata = fs::symlink_metadata(&source)
+            .map_err(|error| format!("cannot inspect {}: {error}", source.display()))?;
+        let is_dir = metadata.is_dir();
+        if is_dir && destination.starts_with(&source) {
+            return Err("cannot paste a folder into itself or one of its descendants".to_string());
+        }
+        if !target.starts_with(&root_path) {
+            return Err("paste destination is outside the open project".to_string());
+        }
+        operations.push((source, target, is_dir));
+    }
+
+    let mut pasted = Vec::<Value>::new();
+    for (source, target, is_dir) in operations {
+        if cut {
+            fs::rename(&source, &target)
+                .map_err(|error| format!("cannot move {}: {error}", source.display()))?;
+        } else if is_dir {
+            copy_directory_recursive(&source, &target)?;
+        } else {
+            fs::copy(&source, &target)
+                .map_err(|error| format!("cannot copy {}: {error}", source.display()))?;
+        }
+        pasted.push(json!({
+            "path": target.to_string_lossy(),
+            "kind": if is_dir { "directory" } else { "file" }
+        }));
+    }
+
+    Ok(json!({ "items": pasted, "cut": cut }))
+}
+
+fn delete_project_entries(root: &str, requested: &[String]) -> Result<Value, String> {
+    let sources = normalize_project_sources(root, requested)?;
+    let count = sources.len();
+    for source in sources {
+        trash::delete(&source)
+            .map_err(|error| format!("cannot move {} to Recycle Bin/Trash: {error}", source.display()))?;
+    }
+    Ok(json!({ "deleted": count }))
+}
+
 fn dispatch(
     request: &HostRequest,
     host_call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
@@ -660,6 +787,26 @@ fn dispatch(
                 .map_err(|error| format!("invalid delete request: {error}"))?;
             let Some(root) = saved_project_path(host_call)? else { return Err("no project is open".to_string()); };
             delete_project_entry(&root, &params.path)
+        }
+        "project.delete-many" => {
+            #[derive(Deserialize)]
+            struct Params { paths: Vec<String> }
+            let params: Params = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid batch delete request: {error}"))?;
+            let Some(root) = saved_project_path(host_call)? else { return Err("no project is open".to_string()); };
+            delete_project_entries(&root, &params.paths)
+        }
+        "project.paste" => {
+            #[derive(Deserialize)]
+            struct Params {
+                paths: Vec<String>,
+                destination: String,
+                cut: bool,
+            }
+            let params: Params = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid paste request: {error}"))?;
+            let Some(root) = saved_project_path(host_call)? else { return Err("no project is open".to_string()); };
+            paste_project_entries(&root, &params.paths, &params.destination, params.cut)
         }
         "project.copy-path" => {
             #[derive(Deserialize)]
@@ -1196,6 +1343,127 @@ mod tests {
         assert_eq!(state.last_project_path.as_deref(), Some("C:\\Projects\\demo"));
         assert!(state.recent_projects.is_empty());
         assert!(state.project_ui.is_empty());
+    }
+
+    #[test]
+    fn normalize_sources_drops_children_when_parent_is_selected() {
+        let root = test_directory("normalize-sources");
+        let folder = root.join("folder");
+        let child = folder.join("child.txt");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&child, "x").unwrap();
+
+        let requested = vec![
+            child.to_string_lossy().into_owned(),
+            folder.to_string_lossy().into_owned(),
+        ];
+        let normalized =
+            normalize_project_sources(&root.to_string_lossy(), &requested).expect("normalize");
+        assert_eq!(normalized, vec![folder]);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn copy_paste_recursively_copies_folder_inside_project() {
+        let root = test_directory("copy-paste");
+        let source = root.join("source");
+        let destination = root.join("destination");
+        fs::create_dir_all(source.join("nested")).unwrap();
+        fs::create_dir_all(&destination).unwrap();
+        fs::write(source.join("nested").join("file.txt"), "hello").unwrap();
+
+        let result = paste_project_entries(
+            &root.to_string_lossy(),
+            &[source.to_string_lossy().into_owned()],
+            &destination.to_string_lossy(),
+            false,
+        )
+        .expect("copy paste");
+
+        assert_eq!(result["cut"], false);
+        assert_eq!(
+            fs::read_to_string(destination.join("source").join("nested").join("file.txt")).unwrap(),
+            "hello"
+        );
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cut_paste_moves_multiple_entries_inside_project() {
+        let root = test_directory("cut-paste");
+        let destination = root.join("destination");
+        let file = root.join("file.txt");
+        let folder = root.join("folder");
+        fs::create_dir_all(&destination).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&file, "hello").unwrap();
+
+        let result = paste_project_entries(
+            &root.to_string_lossy(),
+            &[
+                file.to_string_lossy().into_owned(),
+                folder.to_string_lossy().into_owned(),
+            ],
+            &destination.to_string_lossy(),
+            true,
+        )
+        .expect("cut paste");
+
+        assert_eq!(result["cut"], true);
+        assert!(!file.exists());
+        assert!(!folder.exists());
+        assert!(destination.join("file.txt").is_file());
+        assert!(destination.join("folder").is_dir());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn paste_rejects_conflicts_before_mutating_sources() {
+        let root = test_directory("paste-conflict");
+        let destination = root.join("destination");
+        let source = root.join("same.txt");
+        fs::create_dir_all(&destination).unwrap();
+        fs::write(&source, "source").unwrap();
+        fs::write(destination.join("same.txt"), "existing").unwrap();
+
+        let error = paste_project_entries(
+            &root.to_string_lossy(),
+            &[source.to_string_lossy().into_owned()],
+            &destination.to_string_lossy(),
+            true,
+        )
+        .expect_err("conflict must fail");
+
+        assert!(error.contains("already exists"));
+        assert!(source.is_file());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn paste_rejects_folder_into_its_descendant() {
+        let root = test_directory("paste-descendant");
+        let folder = root.join("folder");
+        let child = folder.join("child");
+        fs::create_dir_all(&child).unwrap();
+
+        let error = paste_project_entries(
+            &root.to_string_lossy(),
+            &[folder.to_string_lossy().into_owned()],
+            &child.to_string_lossy(),
+            false,
+        )
+        .expect_err("self descendant paste must fail");
+
+        assert_eq!(
+            error,
+            "cannot paste a folder into itself or one of its descendants"
+        );
+
+        fs::remove_dir_all(root).unwrap();
     }
 
 }
