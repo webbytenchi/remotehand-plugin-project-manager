@@ -14,13 +14,9 @@
       font-family: var(--remotehand-ui-font-family, system-ui, sans-serif);
       font-size: var(--remotehand-ui-font-size, 13px);
     }
-    .shell {
-      height: 100%;
-      width: 100%;
-    }
+    button { font: inherit; }
+    .shell, .card { width: 100%; height: 100%; }
     .card {
-      width: 100%;
-      height: 100%;
       min-height: 0;
       display: flex;
       flex-direction: column;
@@ -42,11 +38,7 @@
       align-items: baseline;
       gap: 8px;
     }
-    h1 {
-      margin: 0;
-      font-size: 15px;
-      white-space: nowrap;
-    }
+    h1 { margin: 0; font-size: 15px; white-space: nowrap; }
     p {
       margin: 0;
       color: var(--remotehand-muted-text);
@@ -55,8 +47,22 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    button {
-      padding: 6px 10px;
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .toolbar {
+      min-height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      border-bottom: 1px solid var(--remotehand-border);
+      background: var(--remotehand-surface);
+    }
+    .toolbar-spacer { flex: 1; }
+    .btn {
       border: 1px solid var(--remotehand-accent-border);
       border-radius: 6px;
       background: var(--remotehand-button-background);
@@ -64,8 +70,26 @@
       cursor: pointer;
       white-space: nowrap;
     }
-    button:hover { background: var(--remotehand-button-hover); }
-    button:disabled { opacity: .65; cursor: default; }
+    .btn:hover { background: var(--remotehand-button-hover); }
+    .btn:disabled { opacity: .45; cursor: default; }
+    .open-button { padding: 6px 10px; }
+    .icon-button {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .icon-button svg {
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
     #project {
       min-height: 30px;
       padding: 6px 9px;
@@ -82,21 +106,14 @@
       background: var(--remotehand-input-background);
       overflow: auto;
     }
-    #treeEmpty {
-      padding: 10px;
-      color: var(--remotehand-muted-text);
-    }
+    #treeEmpty { padding: 10px; color: var(--remotehand-muted-text); }
     .tree {
       margin: 0;
       padding: 4px 2px;
       list-style: none;
       min-width: max-content;
     }
-    .tree ul {
-      margin: 0;
-      padding-left: 18px;
-      list-style: none;
-    }
+    .tree ul { margin: 0; padding-left: 18px; list-style: none; }
     .node-row {
       height: 28px;
       display: flex;
@@ -138,16 +155,40 @@
       text-align: center;
       color: var(--remotehand-muted-text);
     }
-    .node-name {
-      white-space: nowrap;
-      color: var(--remotehand-text);
-    }
+    .node-name { white-space: nowrap; color: var(--remotehand-text); }
     .children[hidden] { display: none; }
     .loading, .tree-error {
       padding: 4px 8px 6px 41px;
       color: var(--remotehand-muted-text);
     }
     .tree-error { color: var(--remotehand-danger, #e57373); }
+    .context-menu {
+      position: fixed;
+      z-index: 1000;
+      min-width: 170px;
+      padding: 4px;
+      border: 1px solid var(--remotehand-border);
+      border-radius: 7px;
+      background: var(--remotehand-surface);
+      box-shadow: 0 8px 24px rgba(0,0,0,.35);
+    }
+    .context-menu[hidden] { display: none; }
+    .context-item {
+      width: 100%;
+      padding: 7px 9px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--remotehand-text);
+      text-align: left;
+      cursor: pointer;
+    }
+    .context-item:hover { background: var(--remotehand-button-hover); }
+    .context-separator {
+      height: 1px;
+      margin: 4px 2px;
+      background: var(--remotehand-border);
+    }
   </style>
 </head>
 <body>
@@ -158,7 +199,21 @@
           <h1>Project Manager</h1>
           <p>Browse project files</p>
         </div>
-        <button id="openProject" type="button">Open Project Folder</button>
+        <div class="header-actions">
+          <button id="openProject" class="btn open-button" type="button">Open Project Folder</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button id="newFile" class="btn icon-button" type="button" title="New File" aria-label="New File" disabled>
+          <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M12 12v6M9 15h6"/></svg>
+        </button>
+        <button id="newFolder" class="btn icon-button" type="button" title="New Folder" aria-label="New Folder" disabled>
+          <svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/><path d="M12 11v5M9.5 13.5h5"/></svg>
+        </button>
+        <button id="refreshTree" class="btn icon-button" type="button" title="Refresh" aria-label="Refresh" disabled>
+          <svg viewBox="0 0 24 24"><path d="M20 6v5h-5"/><path d="M18.5 9A7 7 0 1 0 19 16"/></svg>
+        </button>
+        <div class="toolbar-spacer"></div>
       </div>
       <div id="project">No project open.</div>
       <div id="treeWrap">
@@ -167,24 +222,40 @@
       </div>
     </main>
   </div>
+  <div id="contextMenu" class="context-menu" hidden></div>
   <script>
     const request = (method, params = null) => window.remotehand.request(method, params);
-    const button = document.getElementById("openProject");
+    const openProjectButton = document.getElementById("openProject");
+    const newFileButton = document.getElementById("newFile");
+    const newFolderButton = document.getElementById("newFolder");
+    const refreshButton = document.getElementById("refreshTree");
     const project = document.getElementById("project");
     const tree = document.getElementById("tree");
+    const treeWrap = document.getElementById("treeWrap");
     const treeEmpty = document.getElementById("treeEmpty");
+    const contextMenu = document.getElementById("contextMenu");
 
     let projectPath = null;
     let selectedRow = null;
     let selectedEntry = null;
 
+    function setProjectControls(enabled) {
+      newFileButton.disabled = !enabled;
+      newFolderButton.disabled = !enabled;
+      refreshButton.disabled = !enabled;
+    }
+
     function selectEntry(row, entry) {
-      if (selectedRow && selectedRow !== row) {
-        selectedRow.classList.remove("selected");
-      }
+      if (selectedRow && selectedRow !== row) selectedRow.classList.remove("selected");
       selectedRow = row;
       selectedEntry = entry;
-      row.classList.add("selected");
+      if (row) row.classList.add("selected");
+    }
+
+    function leafIcon(kind) {
+      if (kind === "directory") return "▣";
+      if (kind === "symlink") return "↗";
+      return "·";
     }
 
     async function openInEditor(entry) {
@@ -196,10 +267,111 @@
       }
     }
 
-    function leafIcon(kind) {
-      if (kind === "directory") return "▣";
-      if (kind === "symlink") return "↗";
-      return "·";
+    function createParentForToolbar() {
+      return selectedEntry && selectedEntry.kind === "directory"
+        ? selectedEntry.path
+        : projectPath;
+    }
+
+    async function createEntry(kind, parent) {
+      if (!projectPath || !parent) return;
+      const label = kind === "file" ? "file" : "folder";
+      const name = prompt("New " + label + " name:");
+      if (name === null || !name.trim()) return;
+      try {
+        await request(kind === "file" ? "project.create-file" : "project.create-folder", {
+          parent,
+          name
+        });
+        await loadProjectTree(projectPath);
+      } catch (error) {
+        alert("Could not create " + label + ": " + String(error));
+      }
+    }
+
+    async function renameEntry(entry) {
+      if (!entry) return;
+      const name = prompt("Rename to:", entry.name);
+      if (name === null || !name.trim() || name.trim() === entry.name) return;
+      try {
+        await request("project.rename", { path: entry.path, name });
+        await loadProjectTree(projectPath);
+      } catch (error) {
+        alert("Could not rename item: " + String(error));
+      }
+    }
+
+    async function deleteEntry(entry) {
+      if (!entry) return;
+      if (!confirm('Move "' + entry.name + '" to Recycle Bin/Trash?')) return;
+      try {
+        await request("project.delete", { path: entry.path });
+        await loadProjectTree(projectPath);
+      } catch (error) {
+        alert("Could not delete item: " + String(error));
+      }
+    }
+
+    async function copyPath(entry) {
+      if (!entry) return;
+      try {
+        await request("project.copy-path", { path: entry.path });
+      } catch (error) {
+        alert("Could not copy path: " + String(error));
+      }
+    }
+
+    function closeContextMenu() {
+      contextMenu.hidden = true;
+      contextMenu.replaceChildren();
+    }
+
+    function menuItem(label, action) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "context-item";
+      button.textContent = label;
+      button.addEventListener("click", async () => {
+        closeContextMenu();
+        await action();
+      });
+      return button;
+    }
+
+    function separator() {
+      const line = document.createElement("div");
+      line.className = "context-separator";
+      return line;
+    }
+
+    function showContextMenu(event, row, entry) {
+      event.preventDefault();
+      event.stopPropagation();
+      selectEntry(row, entry);
+      contextMenu.replaceChildren();
+
+      if (entry.kind === "file") {
+        contextMenu.append(menuItem("Open in Editor", () => openInEditor(entry)));
+        contextMenu.append(separator());
+      }
+      if (entry.kind === "directory") {
+        contextMenu.append(menuItem("New File", () => createEntry("file", entry.path)));
+        contextMenu.append(menuItem("New Folder", () => createEntry("folder", entry.path)));
+        contextMenu.append(separator());
+      }
+
+      contextMenu.append(menuItem("Rename", () => renameEntry(entry)));
+      contextMenu.append(menuItem("Delete", () => deleteEntry(entry)));
+      contextMenu.append(separator());
+      contextMenu.append(menuItem("Copy Path", () => copyPath(entry)));
+
+      contextMenu.hidden = false;
+      const width = contextMenu.offsetWidth;
+      const height = contextMenu.offsetHeight;
+      const left = Math.max(4, Math.min(event.clientX, window.innerWidth - width - 4));
+      const top = Math.max(4, Math.min(event.clientY, window.innerHeight - height - 4));
+      contextMenu.style.left = left + "px";
+      contextMenu.style.top = top + "px";
     }
 
     function makeEntry(entry) {
@@ -226,29 +398,25 @@
       item.append(row);
 
       row.addEventListener("click", () => {
+        closeContextMenu();
         selectEntry(row, entry);
         row.focus();
       });
+      row.addEventListener("contextmenu", (event) => showContextMenu(event, row, entry));
 
       row.addEventListener("keydown", async (event) => {
         if (event.key !== "Enter") return;
         event.preventDefault();
         selectEntry(row, entry);
-        if (entry.kind === "file") {
-          await openInEditor(entry);
-        } else if (entry.kind === "directory") {
-          twisty.click();
-        }
+        if (entry.kind === "file") await openInEditor(entry);
+        else if (entry.kind === "directory") twisty.click();
       });
 
       row.addEventListener("dblclick", async (event) => {
         if (event.target === twisty) return;
         selectEntry(row, entry);
-        if (entry.kind === "file") {
-          await openInEditor(entry);
-        } else if (entry.kind === "directory") {
-          twisty.click();
-        }
+        if (entry.kind === "file") await openInEditor(entry);
+        else if (entry.kind === "directory") twisty.click();
       });
 
       if (entry.kind !== "directory") {
@@ -262,12 +430,12 @@
       children.className = "children";
       children.hidden = true;
       item.append(children);
-
       let loaded = false;
       let expanded = false;
 
       twisty.addEventListener("click", async (event) => {
         event.stopPropagation();
+        closeContextMenu();
         selectEntry(row, entry);
         if (expanded) {
           expanded = false;
@@ -281,7 +449,6 @@
         children.hidden = false;
         twisty.textContent = "▼";
         twisty.setAttribute("aria-label", "Collapse folder");
-
         if (loaded) return;
 
         const loading = document.createElement("li");
@@ -292,9 +459,7 @@
         try {
           const result = await request("project.list", { path: entry.path });
           children.replaceChildren();
-          for (const child of result.entries || []) {
-            children.append(makeEntry(child));
-          }
+          for (const child of result.entries || []) children.append(makeEntry(child));
           if (!result.entries || result.entries.length === 0) {
             const empty = document.createElement("li");
             empty.className = "loading";
@@ -322,6 +487,8 @@
       tree.replaceChildren();
       selectedRow = null;
       selectedEntry = null;
+      closeContextMenu();
+      setProjectControls(true);
 
       const loading = document.createElement("li");
       loading.className = "loading";
@@ -331,9 +498,7 @@
       try {
         const result = await request("project.list");
         tree.replaceChildren();
-        for (const entry of result.entries || []) {
-          tree.append(makeEntry(entry));
-        }
+        for (const entry of result.entries || []) tree.append(makeEntry(entry));
         if (!result.entries || result.entries.length === 0) {
           const empty = document.createElement("li");
           empty.className = "loading";
@@ -352,32 +517,42 @@
     async function restoreProject() {
       try {
         const result = await request("project.restore");
-        if (result && result.available) {
-          await loadProjectTree(result.path);
-        }
+        if (result && result.available) await loadProjectTree(result.path);
       } catch (error) {
         console.warn("Project Manager restore failed:", error);
       }
     }
 
-    button.addEventListener("click", async () => {
-      button.disabled = true;
+    openProjectButton.addEventListener("click", async () => {
+      openProjectButton.disabled = true;
+      closeContextMenu();
       try {
         const result = await request("project.open");
         if (result && result.opened) {
           await loadProjectTree(result.path);
         } else {
-          project.textContent = projectPath
-            ? "Project: " + projectPath
-            : "Folder selection cancelled.";
+          project.textContent = projectPath ? "Project: " + projectPath : "Folder selection cancelled.";
         }
       } catch (error) {
         project.textContent = "Could not open project: " + String(error);
       } finally {
-        button.disabled = false;
+        openProjectButton.disabled = false;
       }
     });
 
+    newFileButton.addEventListener("click", () => createEntry("file", createParentForToolbar()));
+    newFolderButton.addEventListener("click", () => createEntry("folder", createParentForToolbar()));
+    refreshButton.addEventListener("click", () => projectPath && loadProjectTree(projectPath));
+
+    document.addEventListener("click", (event) => {
+      if (!contextMenu.contains(event.target)) closeContextMenu();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeContextMenu();
+    });
+    treeWrap.addEventListener("scroll", closeContextMenu);
+
+    setProjectControls(false);
     void restoreProject();
   </script>
 </body>

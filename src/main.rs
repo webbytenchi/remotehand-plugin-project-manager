@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const PLUGIN_ID: &str = "remotehand.project-manager";
 const PLUGIN_VERSION: &str = "0.1.0";
@@ -256,6 +256,83 @@ fn resolve_project_file(root: &str, requested: &str) -> Result<String, String> {
     Ok(file.to_string_lossy().into_owned())
 }
 
+fn validate_leaf_name(name: &str) -> Result<&str, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() { return Err("name is required".to_string()); }
+    if trimmed == "." || trimmed == ".." || trimmed.len() > 255 {
+        return Err("invalid file or folder name".to_string());
+    }
+    let path = Path::new(trimmed);
+    if path.is_absolute() || path.components().count() != 1 {
+        return Err("name must not contain a path".to_string());
+    }
+    Ok(trimmed)
+}
+
+fn canonical_project_root(root: &str) -> Result<PathBuf, String> {
+    let root = dunce::canonicalize(Path::new(root))
+        .map_err(|error| format!("cannot open project {root}: {error}"))?;
+    if !root.is_dir() { return Err("saved project path is not a directory".to_string()); }
+    Ok(root)
+}
+
+fn resolve_project_directory(root: &str, requested: &str) -> Result<PathBuf, String> {
+    let root = canonical_project_root(root)?;
+    let directory = dunce::canonicalize(Path::new(requested))
+        .map_err(|error| format!("cannot open project folder {requested}: {error}"))?;
+    if !directory.starts_with(&root) { return Err("requested folder is outside the open project".to_string()); }
+    if !directory.is_dir() { return Err("requested project path is not a directory".to_string()); }
+    Ok(directory)
+}
+
+fn resolve_project_entry(root: &str, requested: &str) -> Result<PathBuf, String> {
+    if requested.trim().is_empty() { return Err("path is required".to_string()); }
+    let root = canonical_project_root(root)?;
+    let requested = Path::new(requested);
+    let name = requested.file_name().ok_or_else(|| "operation is not supported on the project root".to_string())?;
+    let parent = requested.parent().ok_or_else(|| "cannot resolve project entry parent".to_string())?;
+    let parent = dunce::canonicalize(parent)
+        .map_err(|error| format!("cannot open {}: {error}", parent.display()))?;
+    if !parent.starts_with(&root) { return Err("requested path is outside the open project".to_string()); }
+    let resolved = parent.join(name);
+    fs::symlink_metadata(&resolved)
+        .map_err(|error| format!("cannot inspect {}: {error}", resolved.display()))?;
+    Ok(resolved)
+}
+
+fn create_project_entry(root: &str, parent: &str, name: &str, directory: bool) -> Result<Value, String> {
+    let parent = resolve_project_directory(root, parent)?;
+    let name = validate_leaf_name(name)?;
+    let target = parent.join(name);
+    if target.exists() { return Err(format!("already exists: {}", target.display())); }
+    if directory {
+        fs::create_dir(&target).map_err(|error| format!("cannot create {}: {error}", target.display()))?;
+    } else {
+        fs::OpenOptions::new().write(true).create_new(true).open(&target)
+            .map_err(|error| format!("cannot create {}: {error}", target.display()))?;
+    }
+    Ok(json!({ "path": target.to_string_lossy() }))
+}
+
+fn rename_project_entry(root: &str, requested: &str, name: &str) -> Result<Value, String> {
+    let source = resolve_project_entry(root, requested)?;
+    let name = validate_leaf_name(name)?;
+    let parent = source.parent().ok_or_else(|| "cannot rename the project root".to_string())?;
+    let target = parent.join(name);
+    if target == source { return Ok(json!({ "path": source.to_string_lossy() })); }
+    if target.exists() { return Err(format!("already exists: {}", target.display())); }
+    fs::rename(&source, &target)
+        .map_err(|error| format!("cannot rename {}: {error}", source.display()))?;
+    Ok(json!({ "path": target.to_string_lossy() }))
+}
+
+fn delete_project_entry(root: &str, requested: &str) -> Result<Value, String> {
+    let target = resolve_project_entry(root, requested)?;
+    trash::delete(&target)
+        .map_err(|error| format!("cannot move {} to Recycle Bin/Trash: {error}", target.display()))?;
+    Ok(json!({ "deleted": true }))
+}
+
 fn dispatch(
     request: &HostRequest,
     host_call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
@@ -301,6 +378,48 @@ fn dispatch(
             };
             let requested = request.params.get("path").and_then(Value::as_str);
             list_project_directory(&root, requested)
+        }
+        "project.create-file" => {
+            #[derive(Deserialize)]
+            struct Params { parent: String, name: String }
+            let params: Params = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid create-file request: {error}"))?;
+            let Some(root) = saved_project_path(host_call)? else { return Err("no project is open".to_string()); };
+            create_project_entry(&root, &params.parent, &params.name, false)
+        }
+        "project.create-folder" => {
+            #[derive(Deserialize)]
+            struct Params { parent: String, name: String }
+            let params: Params = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid create-folder request: {error}"))?;
+            let Some(root) = saved_project_path(host_call)? else { return Err("no project is open".to_string()); };
+            create_project_entry(&root, &params.parent, &params.name, true)
+        }
+        "project.rename" => {
+            #[derive(Deserialize)]
+            struct Params { path: String, name: String }
+            let params: Params = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid rename request: {error}"))?;
+            let Some(root) = saved_project_path(host_call)? else { return Err("no project is open".to_string()); };
+            rename_project_entry(&root, &params.path, &params.name)
+        }
+        "project.delete" => {
+            #[derive(Deserialize)]
+            struct Params { path: String }
+            let params: Params = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid delete request: {error}"))?;
+            let Some(root) = saved_project_path(host_call)? else { return Err("no project is open".to_string()); };
+            delete_project_entry(&root, &params.path)
+        }
+        "project.copy-path" => {
+            #[derive(Deserialize)]
+            struct Params { path: String }
+            let params: Params = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid copy-path request: {error}"))?;
+            let Some(root) = saved_project_path(host_call)? else { return Err("no project is open".to_string()); };
+            let path = resolve_project_entry(&root, &params.path)?;
+            host_call("clipboard.write", json!({ "text": path.to_string_lossy() }))?;
+            Ok(json!({ "copied": true }))
         }
         "integration.status" => {
             let result = host_call(
@@ -690,6 +809,67 @@ mod tests {
 
         fs::remove_dir_all(root).expect("remove root test directory");
         fs::remove_dir_all(outside).expect("remove outside test directory");
+    }
+
+    #[test]
+    fn create_and_rename_project_entries_stay_inside_root() {
+        let root = test_directory("actions");
+        let root_text = root.to_string_lossy().into_owned();
+        let file = create_project_entry(&root_text, &root_text, "hello.txt", false).expect("create file");
+        assert!(Path::new(file["path"].as_str().unwrap()).is_file());
+        let folder = create_project_entry(&root_text, &root_text, "src", true).expect("create folder");
+        assert!(Path::new(folder["path"].as_str().unwrap()).is_dir());
+        let renamed = rename_project_entry(&root_text, file["path"].as_str().unwrap(), "renamed.txt").expect("rename file");
+        assert!(Path::new(renamed["path"].as_str().unwrap()).is_file());
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn project_actions_reject_parent_outside_project_root() {
+        let root = test_directory("action-boundary-root");
+        let outside = test_directory("action-boundary-outside");
+        let error = create_project_entry(&root.to_string_lossy(), &outside.to_string_lossy(), "bad.txt", false)
+            .expect_err("outside parent must fail");
+        assert_eq!(error, "requested folder is outside the open project");
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn copy_path_revalidates_entry_and_uses_host_clipboard() {
+        let root = test_directory("copy-path");
+        let file = root.join("README.md");
+        fs::write(&file, "# Project").unwrap();
+        let saved = root.to_string_lossy().into_owned();
+        let requested = file.to_string_lossy().into_owned();
+        let mut req = request("project.copy-path");
+        req.params = json!({ "path": requested });
+        let mut copied = None;
+        let mut host_call = |method: &str, params: Value| match method {
+            "storage.get" => Ok(json!({ "value": { "lastProjectPath": saved } })),
+            "clipboard.write" => {
+                copied = params.get("text").and_then(Value::as_str).map(str::to_owned);
+                Ok(json!({ "written": true }))
+            }
+            other => Err(format!("unexpected host method: {other}")),
+        };
+        let result = dispatch(&req, &mut host_call).expect("copy path");
+        assert_eq!(result, json!({ "copied": true }));
+        assert_eq!(copied.as_deref(), Some(file.to_string_lossy().as_ref()));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rename_rejects_path_outside_project_root() {
+        let root = test_directory("rename-boundary-root");
+        let outside = test_directory("rename-boundary-outside");
+        let outside_file = outside.join("outside.txt");
+        fs::write(&outside_file, "outside").unwrap();
+        let error = rename_project_entry(&root.to_string_lossy(), &outside_file.to_string_lossy(), "renamed.txt")
+            .expect_err("outside rename must fail");
+        assert_eq!(error, "requested path is outside the open project");
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(outside).unwrap();
     }
 
 }
