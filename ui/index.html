@@ -8,7 +8,8 @@
     * { box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; }
     body {
-      padding: 24px;
+      padding: 20px;
+      overflow: hidden;
       background: var(--remotehand-background);
       color: var(--remotehand-text);
       font-family: var(--remotehand-ui-font-family, system-ui, sans-serif);
@@ -17,18 +18,28 @@
     .shell {
       height: 100%;
       display: flex;
-      align-items: center;
       justify-content: center;
     }
     .card {
-      width: min(620px, 100%);
-      padding: 24px;
+      width: min(760px, 100%);
+      height: 100%;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 20px;
       border: 1px solid var(--remotehand-border);
       border-radius: 12px;
       background: var(--remotehand-surface);
     }
-    h1 { margin: 0 0 8px; font-size: 20px; }
-    p { margin: 0 0 18px; color: var(--remotehand-muted-text); line-height: 1.5; }
+    .header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .heading { min-width: 0; }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    p { margin: 0; color: var(--remotehand-muted-text); line-height: 1.45; }
     button {
       padding: 8px 12px;
       border: 1px solid var(--remotehand-accent-border);
@@ -36,39 +47,240 @@
       background: var(--remotehand-button-background);
       color: var(--remotehand-text);
       cursor: pointer;
+      white-space: nowrap;
     }
     button:hover { background: var(--remotehand-button-hover); }
     button:disabled { opacity: .65; cursor: default; }
     #project {
-      margin-top: 16px;
-      padding: 10px 12px;
+      margin-top: 14px;
+      padding: 9px 11px;
       border: 1px solid var(--remotehand-border);
       border-radius: 6px;
       background: var(--remotehand-input-background);
       color: var(--remotehand-muted-text);
       word-break: break-word;
     }
+    #treeWrap {
+      flex: 1;
+      min-height: 0;
+      margin-top: 14px;
+      border: 1px solid var(--remotehand-border);
+      border-radius: 8px;
+      background: var(--remotehand-input-background);
+      overflow: auto;
+    }
+    #treeEmpty {
+      padding: 18px;
+      color: var(--remotehand-muted-text);
+    }
+    .tree {
+      margin: 0;
+      padding: 8px;
+      list-style: none;
+      min-width: max-content;
+    }
+    .tree ul {
+      margin: 0;
+      padding-left: 18px;
+      list-style: none;
+    }
+    .node-row {
+      height: 28px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 7px;
+      border-radius: 5px;
+      user-select: none;
+    }
+    .node-row:hover { background: var(--remotehand-button-hover); }
+    .twisty {
+      width: 18px;
+      height: 18px;
+      flex: 0 0 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--remotehand-muted-text);
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .twisty:hover { background: transparent; color: var(--remotehand-text); }
+    .twisty.placeholder { cursor: default; visibility: hidden; }
+    .icon {
+      width: 17px;
+      flex: 0 0 17px;
+      text-align: center;
+      color: var(--remotehand-muted-text);
+    }
+    .node-name {
+      white-space: nowrap;
+      color: var(--remotehand-text);
+    }
+    .children[hidden] { display: none; }
+    .loading, .tree-error {
+      padding: 4px 8px 6px 41px;
+      color: var(--remotehand-muted-text);
+    }
+    .tree-error { color: var(--remotehand-danger, #e57373); }
   </style>
 </head>
 <body>
   <div class="shell">
     <main class="card">
-      <h1>Project Manager</h1>
-      <p>Choose a local folder to open it as a RemoteHand project.</p>
-      <button id="openProject" type="button">Open Project Folder</button>
+      <div class="header">
+        <div class="heading">
+          <h1>Project Manager</h1>
+          <p>Open a local folder as a project and browse its files.</p>
+        </div>
+        <button id="openProject" type="button">Open Project Folder</button>
+      </div>
       <div id="project">No project open.</div>
+      <div id="treeWrap">
+        <div id="treeEmpty">Open a project folder to view its tree.</div>
+        <ul id="tree" class="tree" hidden></ul>
+      </div>
     </main>
   </div>
   <script>
     const request = (method, params = null) => window.remotehand.request(method, params);
     const button = document.getElementById("openProject");
     const project = document.getElementById("project");
+    const tree = document.getElementById("tree");
+    const treeEmpty = document.getElementById("treeEmpty");
+
+    let projectPath = null;
+
+    function leafIcon(kind) {
+      if (kind === "directory") return "▣";
+      if (kind === "symlink") return "↗";
+      return "·";
+    }
+
+    function makeEntry(entry) {
+      const item = document.createElement("li");
+      const row = document.createElement("div");
+      row.className = "node-row";
+      row.title = entry.path;
+
+      const twisty = document.createElement("button");
+      twisty.type = "button";
+      twisty.className = "twisty";
+      twisty.setAttribute("aria-label", entry.kind === "directory" ? "Expand folder" : "");
+
+      const icon = document.createElement("span");
+      icon.className = "icon";
+      icon.textContent = leafIcon(entry.kind);
+
+      const name = document.createElement("span");
+      name.className = "node-name";
+      name.textContent = entry.name;
+
+      row.append(twisty, icon, name);
+      item.append(row);
+
+      if (entry.kind !== "directory") {
+        twisty.classList.add("placeholder");
+        twisty.textContent = "▶";
+        return item;
+      }
+
+      twisty.textContent = "▶";
+      const children = document.createElement("ul");
+      children.className = "children";
+      children.hidden = true;
+      item.append(children);
+
+      let loaded = false;
+      let expanded = false;
+
+      twisty.addEventListener("click", async () => {
+        if (expanded) {
+          expanded = false;
+          children.hidden = true;
+          twisty.textContent = "▶";
+          twisty.setAttribute("aria-label", "Expand folder");
+          return;
+        }
+
+        expanded = true;
+        children.hidden = false;
+        twisty.textContent = "▼";
+        twisty.setAttribute("aria-label", "Collapse folder");
+
+        if (loaded) return;
+
+        const loading = document.createElement("li");
+        loading.className = "loading";
+        loading.textContent = "Loading…";
+        children.append(loading);
+
+        try {
+          const result = await request("project.list", { path: entry.path });
+          children.replaceChildren();
+          for (const child of result.entries || []) {
+            children.append(makeEntry(child));
+          }
+          if (!result.entries || result.entries.length === 0) {
+            const empty = document.createElement("li");
+            empty.className = "loading";
+            empty.textContent = "Empty folder";
+            children.append(empty);
+          }
+          loaded = true;
+        } catch (error) {
+          children.replaceChildren();
+          const message = document.createElement("li");
+          message.className = "tree-error";
+          message.textContent = "Could not load folder: " + String(error);
+          children.append(message);
+        }
+      });
+
+      return item;
+    }
+
+    async function loadProjectTree(path) {
+      projectPath = path;
+      project.textContent = "Project: " + path;
+      tree.hidden = false;
+      treeEmpty.hidden = true;
+      tree.replaceChildren();
+
+      const loading = document.createElement("li");
+      loading.className = "loading";
+      loading.textContent = "Loading project…";
+      tree.append(loading);
+
+      try {
+        const result = await request("project.list");
+        tree.replaceChildren();
+        for (const entry of result.entries || []) {
+          tree.append(makeEntry(entry));
+        }
+        if (!result.entries || result.entries.length === 0) {
+          const empty = document.createElement("li");
+          empty.className = "loading";
+          empty.textContent = "Project folder is empty.";
+          tree.append(empty);
+        }
+      } catch (error) {
+        tree.replaceChildren();
+        const message = document.createElement("li");
+        message.className = "tree-error";
+        message.textContent = "Could not load project tree: " + String(error);
+        tree.append(message);
+      }
+    }
 
     async function restoreProject() {
       try {
         const result = await request("project.restore");
         if (result && result.available) {
-          project.textContent = "Project: " + result.path;
+          await loadProjectTree(result.path);
         }
       } catch (error) {
         console.warn("Project Manager restore failed:", error);
@@ -79,9 +291,13 @@
       button.disabled = true;
       try {
         const result = await request("project.open");
-        project.textContent = result && result.opened
-          ? "Project: " + result.path
-          : "Folder selection cancelled.";
+        if (result && result.opened) {
+          await loadProjectTree(result.path);
+        } else {
+          project.textContent = projectPath
+            ? "Project: " + projectPath
+            : "Folder selection cancelled.";
+        }
       } catch (error) {
         project.textContent = "Could not open project: " + String(error);
       } finally {
