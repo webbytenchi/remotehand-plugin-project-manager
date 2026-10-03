@@ -86,6 +86,7 @@
       stroke-linejoin: round;
     }
     .filter-wrap {
+      position: relative;
       flex: 1;
       min-width: 90px;
       margin-left: 4px;
@@ -93,7 +94,7 @@
     #filterFiles {
       width: 100%;
       height: 28px;
-      padding: 4px 8px;
+      padding: 4px 28px 4px 8px;
       border: 1px solid var(--remotehand-border);
       border-radius: 6px;
       outline: none;
@@ -102,6 +103,27 @@
     }
     #filterFiles:focus { border-color: var(--remotehand-accent-border); }
     #filterFiles:disabled { opacity: .5; }
+    .filter-clear {
+      position: absolute;
+      top: 50%;
+      right: 4px;
+      width: 20px;
+      height: 20px;
+      transform: translateY(-50%);
+      padding: 0;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--remotehand-muted-text);
+      cursor: pointer;
+      font-size: 16px;
+      line-height: 20px;
+    }
+    .filter-clear:hover {
+      background: var(--remotehand-button-hover);
+      color: var(--remotehand-text);
+    }
+    .filter-clear[hidden] { display: none; }
     #projectPath {
       min-height: 30px;
       padding: 6px 9px;
@@ -322,6 +344,7 @@
         </button>
         <div class="filter-wrap">
           <input id="filterFiles" type="text" placeholder="Filter files by name or path..." disabled>
+          <button id="clearFilter" class="filter-clear" type="button" title="Clear filter" aria-label="Clear filter" hidden>×</button>
         </div>
       </div>
       <div id="projectPath">No project open.</div>
@@ -352,6 +375,7 @@
     const newFolderButton = document.getElementById("newFolder");
     const refreshButton = document.getElementById("refreshTree");
     const filterInput = document.getElementById("filterFiles");
+    const clearFilterButton = document.getElementById("clearFilter");
     const projectName = document.getElementById("projectName");
     const projectPathLabel = document.getElementById("projectPath");
     const tree = document.getElementById("tree");
@@ -390,6 +414,21 @@
       newFolderButton.disabled = !enabled;
       refreshButton.disabled = !enabled;
       filterInput.disabled = !enabled;
+      clearFilterButton.disabled = !enabled;
+    }
+
+    function updateFilterClearVisibility() {
+      clearFilterButton.hidden = filterInput.value.length === 0;
+    }
+
+    async function clearFilter() {
+      if (!filterInput.value) return;
+      filterInput.value = "";
+      updateFilterClearVisibility();
+      filterGeneration += 1;
+      clearTimeout(filterTimer);
+      if (projectPath) await loadProjectTree(projectPath);
+      filterInput.focus();
     }
 
     function closeContextMenu() {
@@ -1021,12 +1060,25 @@
     });
 
     filterInput.addEventListener("input", () => {
+      updateFilterClearVisibility();
       clearTimeout(filterTimer);
       filterTimer = setTimeout(() => {
         const query = filterInput.value.trim();
         if (query) void renderFilterResults(query);
         else if (projectPath) void loadProjectTree(projectPath);
       }, 160);
+    });
+
+    filterInput.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && filterInput.value) {
+        event.preventDefault();
+        event.stopPropagation();
+        void clearFilter();
+      }
+    });
+
+    clearFilterButton.addEventListener("click", () => {
+      void clearFilter();
     });
 
     treeWrap.addEventListener("scroll", () => {
@@ -1064,6 +1116,7 @@
     });
 
     setProjectControls(false);
+    updateFilterClearVisibility();
     void restoreProject();
   </script>
 </body>
