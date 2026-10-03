@@ -107,6 +107,15 @@
       user-select: none;
     }
     .node-row:hover { background: var(--remotehand-button-hover); }
+    .node-row.selected {
+      background: var(--remotehand-button-hover);
+      outline: 1px solid var(--remotehand-accent-border);
+      outline-offset: -1px;
+    }
+    .node-row:focus-visible {
+      outline: 1px solid var(--remotehand-accent-border);
+      outline-offset: -1px;
+    }
     .twisty {
       width: 18px;
       height: 18px;
@@ -166,6 +175,26 @@
     const treeEmpty = document.getElementById("treeEmpty");
 
     let projectPath = null;
+    let selectedRow = null;
+    let selectedEntry = null;
+
+    function selectEntry(row, entry) {
+      if (selectedRow && selectedRow !== row) {
+        selectedRow.classList.remove("selected");
+      }
+      selectedRow = row;
+      selectedEntry = entry;
+      row.classList.add("selected");
+    }
+
+    async function openInEditor(entry) {
+      if (!entry || entry.kind !== "file") return;
+      try {
+        await request("integration.open-editor", { path: entry.path });
+      } catch (error) {
+        alert("Could not open in Editor: " + String(error));
+      }
+    }
 
     function leafIcon(kind) {
       if (kind === "directory") return "▣";
@@ -178,6 +207,7 @@
       const row = document.createElement("div");
       row.className = "node-row";
       row.title = entry.path;
+      row.tabIndex = 0;
 
       const twisty = document.createElement("button");
       twisty.type = "button";
@@ -195,6 +225,32 @@
       row.append(twisty, icon, name);
       item.append(row);
 
+      row.addEventListener("click", () => {
+        selectEntry(row, entry);
+        row.focus();
+      });
+
+      row.addEventListener("keydown", async (event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        selectEntry(row, entry);
+        if (entry.kind === "file") {
+          await openInEditor(entry);
+        } else if (entry.kind === "directory") {
+          twisty.click();
+        }
+      });
+
+      row.addEventListener("dblclick", async (event) => {
+        if (event.target === twisty) return;
+        selectEntry(row, entry);
+        if (entry.kind === "file") {
+          await openInEditor(entry);
+        } else if (entry.kind === "directory") {
+          twisty.click();
+        }
+      });
+
       if (entry.kind !== "directory") {
         twisty.classList.add("placeholder");
         twisty.textContent = "▶";
@@ -210,7 +266,9 @@
       let loaded = false;
       let expanded = false;
 
-      twisty.addEventListener("click", async () => {
+      twisty.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        selectEntry(row, entry);
         if (expanded) {
           expanded = false;
           children.hidden = true;
@@ -262,6 +320,8 @@
       tree.hidden = false;
       treeEmpty.hidden = true;
       tree.replaceChildren();
+      selectedRow = null;
+      selectedEntry = null;
 
       const loading = document.createElement("li");
       loading.className = "loading";
