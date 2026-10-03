@@ -142,12 +142,39 @@
     }
     #treeEmpty { padding: 10px; color: var(--remotehand-muted-text); }
     .tree {
+      --tree-indent: 18px;
       margin: 0;
       padding: 4px 2px;
       list-style: none;
       min-width: max-content;
     }
-    .tree ul { margin: 0; padding-left: 18px; list-style: none; }
+    .tree ul {
+      position: relative;
+      margin: 0;
+      padding-left: var(--tree-indent);
+      list-style: none;
+    }
+    .tree ul::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 8px;
+      border-left: 1px solid var(--remotehand-border);
+      pointer-events: none;
+    }
+    .tree ul > li {
+      position: relative;
+    }
+    .tree ul > li::before {
+      content: "";
+      position: absolute;
+      top: 14px;
+      left: -10px;
+      width: 10px;
+      border-top: 1px solid var(--remotehand-border);
+      pointer-events: none;
+    }
     .node-row {
       height: 28px;
       display: flex;
