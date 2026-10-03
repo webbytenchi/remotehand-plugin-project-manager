@@ -14,7 +14,7 @@
       font-family: var(--remotehand-ui-font-family, system-ui, sans-serif);
       font-size: var(--remotehand-ui-font-size, 13px);
     }
-    button { font: inherit; }
+    button, input { font: inherit; }
     .shell, .card { width: 100%; height: 100%; }
     .card {
       min-height: 0;
@@ -27,7 +27,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px;
       padding: 6px 8px;
       border-bottom: 1px solid var(--remotehand-border);
       background: var(--remotehand-surface);
@@ -39,7 +39,7 @@
       gap: 8px;
     }
     h1 { margin: 0; font-size: 15px; white-space: nowrap; }
-    p {
+    #projectName {
       margin: 0;
       color: var(--remotehand-muted-text);
       line-height: 1.2;
@@ -47,21 +47,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .header-actions {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .toolbar {
-      min-height: 36px;
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      padding: 4px 8px;
-      border-bottom: 1px solid var(--remotehand-border);
-      background: var(--remotehand-surface);
-    }
-    .toolbar-spacer { flex: 1; }
+    .header-actions { display: flex; align-items: center; gap: 6px; }
     .btn {
       border: 1px solid var(--remotehand-accent-border);
       border-radius: 6px;
@@ -72,7 +58,16 @@
     }
     .btn:hover { background: var(--remotehand-button-hover); }
     .btn:disabled { opacity: .45; cursor: default; }
-    .open-button { padding: 6px 10px; }
+    .open-button, .recent-button { padding: 6px 9px; }
+    .toolbar {
+      min-height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      border-bottom: 1px solid var(--remotehand-border);
+      background: var(--remotehand-surface);
+    }
     .icon-button {
       width: 28px;
       height: 28px;
@@ -90,7 +85,24 @@
       stroke-linecap: round;
       stroke-linejoin: round;
     }
-    #project {
+    .filter-wrap {
+      flex: 1;
+      min-width: 90px;
+      margin-left: 4px;
+    }
+    #filterFiles {
+      width: 100%;
+      height: 28px;
+      padding: 4px 8px;
+      border: 1px solid var(--remotehand-border);
+      border-radius: 6px;
+      outline: none;
+      background: var(--remotehand-input-background);
+      color: var(--remotehand-text);
+    }
+    #filterFiles:focus { border-color: var(--remotehand-accent-border); }
+    #filterFiles:disabled { opacity: .5; }
+    #projectPath {
       min-height: 30px;
       padding: 6px 9px;
       border-bottom: 1px solid var(--remotehand-border);
@@ -156,23 +168,29 @@
       color: var(--remotehand-muted-text);
     }
     .node-name { white-space: nowrap; color: var(--remotehand-text); }
+    .filter-path {
+      margin-left: 7px;
+      color: var(--remotehand-muted-text);
+      white-space: nowrap;
+    }
     .children[hidden] { display: none; }
     .loading, .tree-error {
       padding: 4px 8px 6px 41px;
       color: var(--remotehand-muted-text);
     }
     .tree-error { color: var(--remotehand-danger, #e57373); }
-    .context-menu {
+    .context-menu, .recent-menu {
       position: fixed;
       z-index: 1000;
-      min-width: 170px;
       padding: 4px;
       border: 1px solid var(--remotehand-border);
       border-radius: 7px;
       background: var(--remotehand-surface);
       box-shadow: 0 8px 24px rgba(0,0,0,.35);
     }
-    .context-menu[hidden] { display: none; }
+    .context-menu { min-width: 170px; }
+    .recent-menu { width: min(420px, calc(100vw - 12px)); max-height: min(420px, 70vh); overflow: auto; }
+    .context-menu[hidden], .recent-menu[hidden] { display: none; }
     .context-item {
       width: 100%;
       padding: 7px 9px;
@@ -184,11 +202,53 @@
       cursor: pointer;
     }
     .context-item:hover { background: var(--remotehand-button-hover); }
-    .context-separator {
-      height: 1px;
-      margin: 4px 2px;
-      background: var(--remotehand-border);
+    .context-separator { height: 1px; margin: 4px 2px; background: var(--remotehand-border); }
+    .recent-empty { padding: 9px; color: var(--remotehand-muted-text); }
+    .recent-row {
+      display: grid;
+      grid-template-columns: minmax(0,1fr) auto;
+      gap: 6px;
+      align-items: center;
+      padding: 4px;
+      border-radius: 5px;
     }
+    .recent-row:hover { background: var(--remotehand-button-hover); }
+    .recent-open {
+      min-width: 0;
+      padding: 4px;
+      border: 0;
+      background: transparent;
+      color: var(--remotehand-text);
+      text-align: left;
+      cursor: pointer;
+    }
+    .recent-open:disabled { cursor: default; opacity: .55; }
+    .recent-name {
+      display: block;
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .recent-path {
+      display: block;
+      margin-top: 2px;
+      color: var(--remotehand-muted-text);
+      font-size: 11px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .recent-remove {
+      width: 26px;
+      height: 26px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--remotehand-muted-text);
+      cursor: pointer;
+    }
+    .recent-remove:hover { background: var(--remotehand-button-hover); color: var(--remotehand-text); }
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -208,11 +268,7 @@
       background: var(--remotehand-surface);
       box-shadow: 0 12px 34px rgba(0,0,0,.4);
     }
-    .modal-title {
-      margin: 0 0 10px;
-      font-size: 14px;
-      font-weight: 600;
-    }
+    .modal-title { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
     .modal-message {
       margin: 0 0 10px;
       color: var(--remotehand-muted-text);
@@ -229,12 +285,7 @@
       outline: none;
     }
     .modal-input:focus { border-color: var(--remotehand-accent-border); }
-    .modal-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 7px;
-      margin-top: 12px;
-    }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 12px; }
     .modal-action {
       padding: 6px 10px;
       border: 1px solid var(--remotehand-accent-border);
@@ -252,9 +303,10 @@
       <div class="header">
         <div class="heading">
           <h1>Project Manager</h1>
-          <p>Browse project files</p>
+          <p id="projectName">No project</p>
         </div>
         <div class="header-actions">
+          <button id="recentProjects" class="btn recent-button" type="button">Recent</button>
           <button id="openProject" class="btn open-button" type="button">Open Project Folder</button>
         </div>
       </div>
@@ -268,16 +320,19 @@
         <button id="refreshTree" class="btn icon-button" type="button" title="Refresh" aria-label="Refresh" disabled>
           <svg viewBox="0 0 24 24"><path d="M20 6v5h-5"/><path d="M18.5 9A7 7 0 1 0 19 16"/></svg>
         </button>
-        <div class="toolbar-spacer"></div>
+        <div class="filter-wrap">
+          <input id="filterFiles" type="text" placeholder="Filter files by name or path..." disabled>
+        </div>
       </div>
-      <div id="project">No project open.</div>
+      <div id="projectPath">No project open.</div>
       <div id="treeWrap">
-        <div id="treeEmpty">Open a project folder to view its tree.</div>
+        <div id="treeEmpty">Open a project folder or choose a recent project.</div>
         <ul id="tree" class="tree" hidden></ul>
       </div>
     </main>
   </div>
   <div id="contextMenu" class="context-menu" hidden></div>
+  <div id="recentMenu" class="recent-menu" hidden></div>
   <div id="modalBackdrop" class="modal-backdrop" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div id="modalTitle" class="modal-title"></div>
@@ -292,14 +347,18 @@
   <script>
     const request = (method, params = null) => window.remotehand.request(method, params);
     const openProjectButton = document.getElementById("openProject");
+    const recentButton = document.getElementById("recentProjects");
     const newFileButton = document.getElementById("newFile");
     const newFolderButton = document.getElementById("newFolder");
     const refreshButton = document.getElementById("refreshTree");
-    const project = document.getElementById("project");
+    const filterInput = document.getElementById("filterFiles");
+    const projectName = document.getElementById("projectName");
+    const projectPathLabel = document.getElementById("projectPath");
     const tree = document.getElementById("tree");
     const treeWrap = document.getElementById("treeWrap");
     const treeEmpty = document.getElementById("treeEmpty");
     const contextMenu = document.getElementById("contextMenu");
+    const recentMenu = document.getElementById("recentMenu");
     const modalBackdrop = document.getElementById("modalBackdrop");
     const modalTitle = document.getElementById("modalTitle");
     const modalMessage = document.getElementById("modalMessage");
@@ -307,7 +366,46 @@
     const modalCancel = document.getElementById("modalCancel");
     const modalOk = document.getElementById("modalOk");
 
+    let projectPath = null;
+    let selectedRow = null;
+    let selectedEntry = null;
+    let pendingSelectedPath = null;
+    let pendingScrollTop = 0;
+    let restoreScrollTimer = null;
+    let stateSaveTimer = null;
+    let filterTimer = null;
+    let filterGeneration = 0;
     let modalResolve = null;
+    let restoringState = false;
+    const expandedPaths = new Set();
+
+    function basename(path) {
+      if (!path) return "";
+      const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/);
+      return parts[parts.length - 1] || path;
+    }
+
+    function setProjectControls(enabled) {
+      newFileButton.disabled = !enabled;
+      newFolderButton.disabled = !enabled;
+      refreshButton.disabled = !enabled;
+      filterInput.disabled = !enabled;
+    }
+
+    function closeContextMenu() {
+      contextMenu.hidden = true;
+      contextMenu.replaceChildren();
+    }
+
+    function closeRecentMenu() {
+      recentMenu.hidden = true;
+      recentMenu.replaceChildren();
+    }
+
+    function closeTransientMenus() {
+      closeContextMenu();
+      closeRecentMenu();
+    }
 
     function closeModal(value) {
       if (modalBackdrop.hidden) return;
@@ -319,7 +417,7 @@
     }
 
     function showInputDialog(title, initialValue = "") {
-      closeContextMenu();
+      closeTransientMenus();
       modalTitle.textContent = title;
       modalMessage.hidden = true;
       modalMessage.textContent = "";
@@ -328,15 +426,12 @@
       modalCancel.hidden = false;
       modalOk.textContent = "OK";
       modalBackdrop.hidden = false;
-      requestAnimationFrame(() => {
-        modalInput.focus();
-        modalInput.select();
-      });
+      requestAnimationFrame(() => { modalInput.focus(); modalInput.select(); });
       return new Promise((resolve) => { modalResolve = resolve; });
     }
 
     function showConfirmDialog(title, message) {
-      closeContextMenu();
+      closeTransientMenus();
       modalTitle.textContent = title;
       modalMessage.hidden = false;
       modalMessage.textContent = message;
@@ -349,7 +444,7 @@
     }
 
     function showMessageDialog(title, message) {
-      closeContextMenu();
+      closeTransientMenus();
       modalTitle.textContent = title;
       modalMessage.hidden = false;
       modalMessage.textContent = message;
@@ -361,22 +456,29 @@
       return new Promise((resolve) => { modalResolve = resolve; });
     }
 
-    let projectPath = null;
-    let selectedRow = null;
-    let selectedEntry = null;
-    const expandedPaths = new Set();
-
-    function setProjectControls(enabled) {
-      newFileButton.disabled = !enabled;
-      newFolderButton.disabled = !enabled;
-      refreshButton.disabled = !enabled;
+    function scheduleUiStateSave() {
+      if (!projectPath || restoringState) return;
+      clearTimeout(stateSaveTimer);
+      stateSaveTimer = setTimeout(async () => {
+        try {
+          await request("project.ui-state.set", {
+            expandedPaths: Array.from(expandedPaths),
+            selectedPath: selectedEntry?.path || pendingSelectedPath || null,
+            scrollTop: Math.round(treeWrap.scrollTop)
+          });
+        } catch (error) {
+          console.warn("Project Manager state save failed:", error);
+        }
+      }, 180);
     }
 
-    function selectEntry(row, entry) {
+    function selectEntry(row, entry, persist = true) {
       if (selectedRow && selectedRow !== row) selectedRow.classList.remove("selected");
       selectedRow = row;
       selectedEntry = entry;
+      pendingSelectedPath = entry?.path || null;
       if (row) row.classList.add("selected");
+      if (persist) scheduleUiStateSave();
     }
 
     function leafIcon(kind) {
@@ -395,9 +497,27 @@
     }
 
     function createParentForToolbar() {
-      return selectedEntry && selectedEntry.kind === "directory"
-        ? selectedEntry.path
-        : projectPath;
+      return selectedEntry && selectedEntry.kind === "directory" ? selectedEntry.path : projectPath;
+    }
+
+    function remapExpandedPaths(oldPath, newPath) {
+      const updates = [];
+      for (const path of expandedPaths) {
+        if (path === oldPath || path.startsWith(oldPath + "\\") || path.startsWith(oldPath + "/")) {
+          updates.push([path, newPath + path.slice(oldPath.length)]);
+        }
+      }
+      for (const [oldValue, newValue] of updates) {
+        expandedPaths.delete(oldValue);
+        expandedPaths.add(newValue);
+      }
+    }
+
+    async function refreshCurrentView(selectPath = null) {
+      if (selectPath) pendingSelectedPath = selectPath;
+      const query = filterInput.value.trim();
+      if (query) await renderFilterResults(query, selectPath);
+      else await loadProjectTree(projectPath, { selectPath });
     }
 
     async function createEntry(kind, parent) {
@@ -406,11 +526,11 @@
       const name = await showInputDialog("New " + (kind === "file" ? "File" : "Folder"));
       if (name === null || !name.trim()) return;
       try {
-        await request(kind === "file" ? "project.create-file" : "project.create-folder", {
+        const result = await request(kind === "file" ? "project.create-file" : "project.create-folder", {
           parent,
           name
         });
-        await loadProjectTree(projectPath);
+        await refreshCurrentView(result.path || null);
       } catch (error) {
         await showMessageDialog("Create " + label, "Could not create " + label + ": " + String(error));
       }
@@ -421,8 +541,9 @@
       const name = await showInputDialog("Rename", entry.name);
       if (name === null || !name.trim() || name.trim() === entry.name) return;
       try {
-        await request("project.rename", { path: entry.path, name });
-        await loadProjectTree(projectPath);
+        const result = await request("project.rename", { path: entry.path, name });
+        if (entry.kind === "directory" && result.path) remapExpandedPaths(entry.path, result.path);
+        await refreshCurrentView(result.path || null);
       } catch (error) {
         await showMessageDialog("Rename", "Could not rename item: " + String(error));
       }
@@ -430,14 +551,13 @@
 
     async function deleteEntry(entry) {
       if (!entry) return;
-      const confirmed = await showConfirmDialog(
-        "Delete",
-        'Move "' + entry.name + '" to Recycle Bin/Trash?'
-      );
+      const confirmed = await showConfirmDialog("Delete", 'Move "' + entry.name + '" to Recycle Bin/Trash?');
       if (!confirmed) return;
       try {
         await request("project.delete", { path: entry.path });
-        await loadProjectTree(projectPath);
+        expandedPaths.delete(entry.path);
+        pendingSelectedPath = null;
+        await refreshCurrentView();
       } catch (error) {
         await showMessageDialog("Delete", "Could not delete item: " + String(error));
       }
@@ -450,11 +570,6 @@
       } catch (error) {
         await showMessageDialog("Copy Path", "Could not copy path: " + String(error));
       }
-    }
-
-    function closeContextMenu() {
-      contextMenu.hidden = true;
-      contextMenu.replaceChildren();
     }
 
     function menuItem(label, action) {
@@ -478,6 +593,7 @@
     function showContextMenu(event, row, entry) {
       event.preventDefault();
       event.stopPropagation();
+      closeRecentMenu();
       selectEntry(row, entry);
       contextMenu.replaceChildren();
 
@@ -499,10 +615,14 @@
       contextMenu.hidden = false;
       const width = contextMenu.offsetWidth;
       const height = contextMenu.offsetHeight;
-      const left = Math.max(4, Math.min(event.clientX, window.innerWidth - width - 4));
-      const top = Math.max(4, Math.min(event.clientY, window.innerHeight - height - 4));
-      contextMenu.style.left = left + "px";
-      contextMenu.style.top = top + "px";
+      contextMenu.style.left = Math.max(4, Math.min(event.clientX, window.innerWidth - width - 4)) + "px";
+      contextMenu.style.top = Math.max(4, Math.min(event.clientY, window.innerHeight - height - 4)) + "px";
+    }
+
+    function maybeRestoreSelection(row, entry) {
+      if (pendingSelectedPath && entry.path === pendingSelectedPath) {
+        selectEntry(row, entry, false);
+      }
     }
 
     function makeEntry(entry) {
@@ -527,14 +647,14 @@
 
       row.append(twisty, icon, name);
       item.append(row);
+      maybeRestoreSelection(row, entry);
 
       row.addEventListener("click", () => {
-        closeContextMenu();
+        closeTransientMenus();
         selectEntry(row, entry);
         row.focus();
       });
       row.addEventListener("contextmenu", (event) => showContextMenu(event, row, entry));
-
       row.addEventListener("keydown", async (event) => {
         if (event.key !== "Enter") return;
         event.preventDefault();
@@ -542,7 +662,6 @@
         if (entry.kind === "file") await openInEditor(entry);
         else if (entry.kind === "directory") twisty.click();
       });
-
       row.addEventListener("dblclick", async (event) => {
         if (event.target === twisty) return;
         selectEntry(row, entry);
@@ -564,15 +683,14 @@
       let loaded = false;
       let expanded = false;
 
-      async function setExpanded(nextExpanded, selectRow = true) {
-        if (selectRow) selectEntry(row, entry);
-
+      async function setExpanded(nextExpanded, persist = true) {
         if (!nextExpanded) {
           expanded = false;
           expandedPaths.delete(entry.path);
           children.hidden = true;
           twisty.textContent = "▶";
           twisty.setAttribute("aria-label", "Expand folder");
+          if (persist) scheduleUiStateSave();
           return;
         }
 
@@ -581,6 +699,7 @@
         children.hidden = false;
         twisty.textContent = "▼";
         twisty.setAttribute("aria-label", "Collapse folder");
+        if (persist) scheduleUiStateSave();
         if (loaded) return;
 
         const loading = document.createElement("li");
@@ -610,7 +729,8 @@
 
       twisty.addEventListener("click", async (event) => {
         event.stopPropagation();
-        closeContextMenu();
+        closeTransientMenus();
+        selectEntry(row, entry);
         await setExpanded(!expanded, true);
       });
 
@@ -621,17 +741,96 @@
       return item;
     }
 
-    async function loadProjectTree(path) {
-      const projectChanged = projectPath !== null && projectPath !== path;
-      if (projectChanged) expandedPaths.clear();
+    function makeFilterEntry(entry) {
+      const item = document.createElement("li");
+      const row = document.createElement("div");
+      row.className = "node-row";
+      row.title = entry.path;
+      row.tabIndex = 0;
+
+      const spacer = document.createElement("span");
+      spacer.className = "twisty placeholder";
+      spacer.textContent = "▶";
+
+      const icon = document.createElement("span");
+      icon.className = "icon";
+      icon.textContent = leafIcon(entry.kind);
+
+      const name = document.createElement("span");
+      name.className = "node-name";
+      name.textContent = entry.name;
+
+      const path = document.createElement("span");
+      path.className = "filter-path";
+      path.textContent = entry.relativePath;
+
+      row.append(spacer, icon, name, path);
+      item.append(row);
+      maybeRestoreSelection(row, entry);
+
+      row.addEventListener("click", () => {
+        closeTransientMenus();
+        selectEntry(row, entry);
+        row.focus();
+      });
+      row.addEventListener("contextmenu", (event) => showContextMenu(event, row, entry));
+      row.addEventListener("dblclick", async () => {
+        selectEntry(row, entry);
+        if (entry.kind === "file") await openInEditor(entry);
+      });
+      row.addEventListener("keydown", async (event) => {
+        if (event.key === "Enter" && entry.kind === "file") {
+          event.preventDefault();
+          selectEntry(row, entry);
+          await openInEditor(entry);
+        }
+      });
+      return item;
+    }
+
+    async function restoreProjectUiState() {
+      restoringState = true;
+      try {
+        const result = await request("project.ui-state.get");
+        const state = result?.state || {};
+        expandedPaths.clear();
+        for (const path of state.expandedPaths || []) expandedPaths.add(path);
+        pendingSelectedPath = state.selectedPath || null;
+        pendingScrollTop = Number.isFinite(state.scrollTop) ? state.scrollTop : 0;
+      } catch (error) {
+        console.warn("Project Manager UI state restore failed:", error);
+        expandedPaths.clear();
+        pendingSelectedPath = null;
+        pendingScrollTop = 0;
+      } finally {
+        restoringState = false;
+      }
+    }
+
+    function scheduleScrollRestore() {
+      clearTimeout(restoreScrollTimer);
+      const apply = () => { treeWrap.scrollTop = pendingScrollTop || 0; };
+      requestAnimationFrame(apply);
+      restoreScrollTimer = setTimeout(apply, 160);
+    }
+
+    async function loadProjectTree(path, options = {}) {
+      if (!path) return;
+      const projectChanged = projectPath !== path;
       projectPath = path;
-      project.textContent = "Project: " + path;
+      if (options.restoreUiState || projectChanged) await restoreProjectUiState();
+      if (options.selectPath) pendingSelectedPath = options.selectPath;
+
+      projectName.textContent = basename(path);
+      projectName.title = path;
+      projectPathLabel.textContent = "Project: " + path;
+      projectPathLabel.title = path;
       tree.hidden = false;
       treeEmpty.hidden = true;
       tree.replaceChildren();
       selectedRow = null;
       selectedEntry = null;
-      closeContextMenu();
+      closeTransientMenus();
       setProjectControls(true);
 
       const loading = document.createElement("li");
@@ -649,6 +848,7 @@
           empty.textContent = "Project folder is empty.";
           tree.append(empty);
         }
+        scheduleScrollRestore();
       } catch (error) {
         tree.replaceChildren();
         const message = document.createElement("li");
@@ -658,10 +858,132 @@
       }
     }
 
+    async function renderFilterResults(query, selectPath = null) {
+      if (!projectPath) return;
+      const generation = ++filterGeneration;
+      if (selectPath) pendingSelectedPath = selectPath;
+      tree.hidden = false;
+      treeEmpty.hidden = true;
+      tree.replaceChildren();
+      selectedRow = null;
+      selectedEntry = null;
+
+      const loading = document.createElement("li");
+      loading.className = "loading";
+      loading.textContent = "Filtering…";
+      tree.append(loading);
+
+      try {
+        const result = await request("project.filter", { query });
+        if (generation !== filterGeneration) return;
+        tree.replaceChildren();
+        for (const entry of result.matches || []) tree.append(makeFilterEntry(entry));
+        if (!result.matches || result.matches.length === 0) {
+          const empty = document.createElement("li");
+          empty.className = "loading";
+          empty.textContent = "No matching files or folders.";
+          tree.append(empty);
+        } else if (result.truncated) {
+          const note = document.createElement("li");
+          note.className = "loading";
+          note.textContent = "Showing the first 500 matches.";
+          tree.append(note);
+        }
+      } catch (error) {
+        if (generation !== filterGeneration) return;
+        tree.replaceChildren();
+        const message = document.createElement("li");
+        message.className = "tree-error";
+        message.textContent = "Could not filter project: " + String(error);
+        tree.append(message);
+      }
+    }
+
+    async function openRecentProject(path) {
+      closeRecentMenu();
+      try {
+        const result = await request("project.open-path", { path });
+        filterInput.value = "";
+        await loadProjectTree(result.path, { restoreUiState: true });
+      } catch (error) {
+        await showMessageDialog("Recent Project", "Could not open project: " + String(error));
+      }
+    }
+
+    async function removeRecentProject(path) {
+      await request("project.remove-recent", { path });
+      await showRecentProjects();
+    }
+
+    async function showRecentProjects() {
+      closeContextMenu();
+      recentMenu.replaceChildren();
+      try {
+        const result = await request("project.recent");
+        const projects = result.projects || [];
+        if (projects.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "recent-empty";
+          empty.textContent = "No recent projects yet.";
+          recentMenu.append(empty);
+        } else {
+          for (const entry of projects) {
+            const row = document.createElement("div");
+            row.className = "recent-row";
+
+            const open = document.createElement("button");
+            open.type = "button";
+            open.className = "recent-open";
+            open.disabled = !entry.available;
+            open.title = entry.available ? entry.path : "Project path is unavailable";
+            const name = document.createElement("span");
+            name.className = "recent-name";
+            name.textContent = entry.name + (entry.available ? "" : " (Unavailable)");
+            const path = document.createElement("span");
+            path.className = "recent-path";
+            path.textContent = entry.path;
+            open.append(name, path);
+            open.addEventListener("click", () => openRecentProject(entry.path));
+
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "recent-remove";
+            remove.title = "Remove from Recent";
+            remove.setAttribute("aria-label", "Remove from Recent");
+            remove.textContent = "×";
+            remove.addEventListener("click", async (event) => {
+              event.stopPropagation();
+              await removeRecentProject(entry.path);
+            });
+
+            row.append(open, remove);
+            recentMenu.append(row);
+          }
+        }
+      } catch (error) {
+        const message = document.createElement("div");
+        message.className = "recent-empty";
+        message.textContent = "Could not load recent projects.";
+        recentMenu.append(message);
+      }
+
+      recentMenu.hidden = false;
+      const rect = recentButton.getBoundingClientRect();
+      const width = recentMenu.offsetWidth;
+      const height = recentMenu.offsetHeight;
+      recentMenu.style.left = Math.max(4, Math.min(rect.right - width, window.innerWidth - width - 4)) + "px";
+      recentMenu.style.top = Math.max(4, Math.min(rect.bottom + 4, window.innerHeight - height - 4)) + "px";
+    }
+
     async function restoreProject() {
       try {
         const result = await request("project.restore");
-        if (result && result.available) await loadProjectTree(result.path);
+        if (result && result.available) {
+          await loadProjectTree(result.path, { restoreUiState: true });
+        } else if (result && result.path) {
+          projectName.textContent = "Unavailable project";
+          projectPathLabel.textContent = "Project unavailable: " + result.path;
+        }
       } catch (error) {
         console.warn("Project Manager restore failed:", error);
       }
@@ -669,28 +991,49 @@
 
     openProjectButton.addEventListener("click", async () => {
       openProjectButton.disabled = true;
-      closeContextMenu();
+      closeTransientMenus();
       try {
         const result = await request("project.open");
         if (result && result.opened) {
-          await loadProjectTree(result.path);
-        } else {
-          project.textContent = projectPath ? "Project: " + projectPath : "Folder selection cancelled.";
+          filterInput.value = "";
+          await loadProjectTree(result.path, { restoreUiState: true });
         }
       } catch (error) {
-        project.textContent = "Could not open project: " + String(error);
+        await showMessageDialog("Open Project", "Could not open project: " + String(error));
       } finally {
         openProjectButton.disabled = false;
       }
     });
 
+    recentButton.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      if (!recentMenu.hidden) closeRecentMenu();
+      else await showRecentProjects();
+    });
+
     newFileButton.addEventListener("click", () => createEntry("file", createParentForToolbar()));
     newFolderButton.addEventListener("click", () => createEntry("folder", createParentForToolbar()));
-    refreshButton.addEventListener("click", () => projectPath && loadProjectTree(projectPath));
-
-    document.addEventListener("click", (event) => {
-      if (!contextMenu.contains(event.target)) closeContextMenu();
+    refreshButton.addEventListener("click", () => {
+      if (!projectPath) return;
+      const query = filterInput.value.trim();
+      if (query) void renderFilterResults(query);
+      else void loadProjectTree(projectPath);
     });
+
+    filterInput.addEventListener("input", () => {
+      clearTimeout(filterTimer);
+      filterTimer = setTimeout(() => {
+        const query = filterInput.value.trim();
+        if (query) void renderFilterResults(query);
+        else if (projectPath) void loadProjectTree(projectPath);
+      }, 160);
+    });
+
+    treeWrap.addEventListener("scroll", () => {
+      closeTransientMenus();
+      scheduleUiStateSave();
+    });
+
     modalOk.addEventListener("click", () => {
       if (!modalInput.hidden) closeModal(modalInput.value);
       else closeModal(true);
@@ -709,13 +1052,16 @@
       }
     });
 
+    document.addEventListener("click", (event) => {
+      if (!contextMenu.contains(event.target)) closeContextMenu();
+      if (!recentMenu.contains(event.target) && event.target !== recentButton) closeRecentMenu();
+    });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         if (!modalBackdrop.hidden) closeModal(null);
-        else closeContextMenu();
+        else closeTransientMenus();
       }
     });
-    treeWrap.addEventListener("scroll", closeContextMenu);
 
     setProjectControls(false);
     void restoreProject();

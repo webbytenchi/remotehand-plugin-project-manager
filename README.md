@@ -1,14 +1,14 @@
 # RemoteHand Project Manager
 
-RemoteHand Project Manager is a planned RemoteHand plugin for project- and workspace-oriented workflows around the existing Editor and File Manager plugins.
+RemoteHand Project Manager is a RemoteHand plugin for project- and workspace-oriented workflows around the existing Editor and File Manager plugins.
 
 Repository: `webbytenchi/remotehand-plugin-project-manager`
 
 ## Status
 
-**Design / parked.**
+**v0.1.0 implementation in progress.**
 
-The project direction is approved, but implementation should not begin automatically. The wider RemoteHand family is currently in normal-use / observation mode. Development resumes only when Papa explicitly chooses to start this project.
+The foundation is now active on the focused development branch. Current implemented behavior includes project-folder opening, hierarchical tree browsing, Editor handoff, project-scoped file actions, recent projects, lightweight filename/path filtering, and persistent per-project tree UI state.
 
 ## Purpose
 
@@ -331,8 +331,6 @@ No version should be tagged or published until the implementation has completed 
 
 ## Current Decision
 
-The repository has been created and the Project Manager direction is approved.
+Project Manager development has resumed and the v0.1.0 foundation is being validated.
 
-For now, the project remains parked.
-
-When development is explicitly resumed, the first step should be to inspect the current RemoteHand plugin API and the existing Editor/File Manager integration patterns before choosing the exact implementation structure.
+The current implementation keeps project semantics inside the plugin and uses generic RemoteHand host APIs for folder selection, plugin-to-plugin opening, storage, and clipboard access. The next steps are acceptance testing, final v0.1.0 polish, and the normal RemoteHand release workflow.

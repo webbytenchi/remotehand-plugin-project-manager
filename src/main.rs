@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -9,6 +10,26 @@ const PLUGIN_VERSION: &str = "0.1.0";
 const API_VERSION: u32 = 1;
 const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 const STATE_KEY: &str = "project-state-v1";
+const MAX_RECENT_PROJECTS: usize = 12;
+const MAX_EXPANDED_PATHS: usize = 512;
+const MAX_FILTER_RESULTS: usize = 500;
+const MAX_FILTER_VISITED: usize = 20_000;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct StoredState {
+    last_project_path: Option<String>,
+    recent_projects: Vec<String>,
+    project_ui: BTreeMap<String, ProjectUiState>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+struct ProjectUiState {
+    expanded_paths: Vec<String>,
+    selected_path: Option<String>,
+    scroll_top: u64,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -155,15 +176,203 @@ fn validate_project_path(path: &str) -> Result<String, String> {
     Ok(canonical.to_string_lossy().into_owned())
 }
 
+fn load_state(
+    host_call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
+) -> Result<StoredState, String> {
+    let result = host_call("storage.get", json!({ "key": STATE_KEY }))?;
+    match result.get("value") {
+        None | Some(Value::Null) => Ok(StoredState::default()),
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|error| format!("invalid Project Manager state: {error}")),
+    }
+}
+
+fn save_state(
+    host_call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
+    state: &StoredState,
+) -> Result<(), String> {
+    host_call(
+        "storage.set",
+        json!({ "key": STATE_KEY, "value": state }),
+    )?;
+    Ok(())
+}
+
 fn saved_project_path(
     host_call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
 ) -> Result<Option<String>, String> {
-    let result = host_call("storage.get", json!({ "key": STATE_KEY }))?;
-    Ok(result
-        .get("value")
-        .and_then(|value| value.get("lastProjectPath"))
-        .and_then(Value::as_str)
-        .map(str::to_owned))
+    Ok(load_state(host_call)?.last_project_path)
+}
+
+fn project_display_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| path.to_string())
+}
+
+fn touch_recent_project(state: &mut StoredState, path: &str) {
+    state.recent_projects.retain(|value| value != path);
+    state.recent_projects.insert(0, path.to_string());
+    state.recent_projects.truncate(MAX_RECENT_PROJECTS);
+    state.last_project_path = Some(path.to_string());
+}
+
+fn open_project_path(
+    path: &str,
+    host_call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let canonical = validate_project_path(path)?;
+    let mut state = load_state(host_call)?;
+    touch_recent_project(&mut state, &canonical);
+    save_state(host_call, &state)?;
+    Ok(json!({ "opened": true, "path": canonical }))
+}
+
+fn recent_projects(
+    host_call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let state = load_state(host_call)?;
+    let entries: Vec<Value> = state
+        .recent_projects
+        .iter()
+        .map(|path| {
+            let available = fs::metadata(path).map(|metadata| metadata.is_dir()).unwrap_or(false);
+            json!({
+                "path": path,
+                "name": project_display_name(path),
+                "available": available
+            })
+        })
+        .collect();
+    Ok(json!({ "projects": entries }))
+}
+
+fn normalize_project_ui_state(root: &str, state: ProjectUiState) -> Result<ProjectUiState, String> {
+    let root = canonical_project_root(root)?;
+    let mut expanded_paths = Vec::new();
+
+    for path in state.expanded_paths.into_iter().take(MAX_EXPANDED_PATHS) {
+        if path.len() > 32768 {
+            continue;
+        }
+        let Ok(canonical) = dunce::canonicalize(Path::new(&path)) else {
+            continue;
+        };
+        if canonical.starts_with(&root) && canonical.is_dir() {
+            let text = canonical.to_string_lossy().into_owned();
+            if !expanded_paths.contains(&text) {
+                expanded_paths.push(text);
+            }
+        }
+    }
+
+    let selected_path = state.selected_path.and_then(|path| {
+        if path.len() > 32768 {
+            return None;
+        }
+        resolve_project_entry(&root.to_string_lossy(), &path)
+            .ok()
+            .map(|value| value.to_string_lossy().into_owned())
+    });
+
+    Ok(ProjectUiState {
+        expanded_paths,
+        selected_path,
+        scroll_top: state.scroll_top.min(10_000_000),
+    })
+}
+
+fn filter_project_entries(root: &str, query: &str) -> Result<Value, String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(json!({ "matches": [] }));
+    }
+    if query.len() > 256 {
+        return Err("filter text is too long".to_string());
+    }
+
+    let root = canonical_project_root(root)?;
+    let needle = query.to_ascii_lowercase();
+    let mut matches = Vec::new();
+    let mut stack = vec![root.clone()];
+    let mut visited = 0usize;
+    let mut truncated = false;
+
+    while let Some(directory) = stack.pop() {
+        let read_dir = match fs::read_dir(&directory) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+
+        for item in read_dir {
+            visited = visited.saturating_add(1);
+            if visited > MAX_FILTER_VISITED {
+                truncated = true;
+                break;
+            }
+            let Ok(item) = item else { continue };
+            let path = item.path();
+            let Ok(metadata) = fs::symlink_metadata(&path) else { continue };
+            let file_type = metadata.file_type();
+            let kind = if file_type.is_symlink() {
+                "symlink"
+            } else if file_type.is_dir() {
+                "directory"
+            } else if file_type.is_file() {
+                "file"
+            } else {
+                "other"
+            };
+
+            let relative = path
+                .strip_prefix(&root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned();
+
+            if relative.to_ascii_lowercase().contains(&needle) {
+                matches.push(json!({
+                    "name": item.file_name().to_string_lossy(),
+                    "path": path.to_string_lossy(),
+                    "relativePath": relative,
+                    "kind": kind
+                }));
+                if matches.len() >= MAX_FILTER_RESULTS {
+                    truncated = true;
+                    break;
+                }
+            }
+
+            if file_type.is_dir() && !file_type.is_symlink() {
+                stack.push(path);
+            }
+        }
+
+        if truncated {
+            break;
+        }
+    }
+
+    matches.sort_by(|left, right| {
+        left.get("relativePath")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .cmp(
+                &right
+                    .get("relativePath")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase(),
+            )
+    });
+
+    Ok(json!({
+        "matches": matches,
+        "truncated": truncated
+    }))
 }
 
 fn list_project_directory(root: &str, requested: Option<&str>) -> Result<Value, String> {
@@ -353,24 +562,65 @@ fn dispatch(
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "host folder.open did not return a path".to_string())?;
-            let canonical = validate_project_path(path)?;
-            host_call(
-                "storage.set",
-                json!({
-                    "key": STATE_KEY,
-                    "value": { "lastProjectPath": canonical }
-                }),
-            )?;
-            Ok(json!({ "opened": true, "path": canonical }))
+            open_project_path(path, host_call)
         }
         "project.restore" => {
-            let Some(path) = saved_project_path(host_call)? else {
+            let state = load_state(host_call)?;
+            let Some(path) = state.last_project_path else {
                 return Ok(json!({ "available": false }));
             };
             match validate_project_path(&path) {
                 Ok(canonical) => Ok(json!({ "available": true, "path": canonical })),
-                Err(_) => Ok(json!({ "available": false })),
+                Err(_) => Ok(json!({ "available": false, "path": path })),
             }
+        }
+        "project.open-path" => {
+            #[derive(Deserialize)]
+            struct Params { path: String }
+            let params: Params = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid open-project request: {error}"))?;
+            open_project_path(&params.path, host_call)
+        }
+        "project.recent" => recent_projects(host_call),
+        "project.remove-recent" => {
+            #[derive(Deserialize)]
+            struct Params { path: String }
+            let params: Params = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid remove-recent request: {error}"))?;
+            let mut state = load_state(host_call)?;
+            state.recent_projects.retain(|value| value != &params.path);
+            save_state(host_call, &state)?;
+            Ok(json!({ "removed": true }))
+        }
+        "project.ui-state.get" => {
+            let state = load_state(host_call)?;
+            let Some(root) = state.last_project_path else {
+                return Ok(json!({ "state": ProjectUiState::default() }));
+            };
+            let ui_state = state.project_ui.get(&root).cloned().unwrap_or_default();
+            Ok(json!({ "state": ui_state }))
+        }
+        "project.ui-state.set" => {
+            let parsed: ProjectUiState = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid project UI state: {error}"))?;
+            let mut state = load_state(host_call)?;
+            let Some(root) = state.last_project_path.clone() else {
+                return Err("no project is open".to_string());
+            };
+            let normalized = normalize_project_ui_state(&root, parsed)?;
+            state.project_ui.insert(root, normalized);
+            save_state(host_call, &state)?;
+            Ok(json!({ "stored": true }))
+        }
+        "project.filter" => {
+            #[derive(Deserialize)]
+            struct Params { query: String }
+            let params: Params = serde_json::from_value(request.params.clone())
+                .map_err(|error| format!("invalid project filter request: {error}"))?;
+            let Some(root) = saved_project_path(host_call)? else {
+                return Err("no project is open".to_string());
+            };
+            filter_project_entries(&root, &params.query)
         }
         "project.list" => {
             let Some(root) = saved_project_path(host_call)? else {
@@ -595,6 +845,7 @@ mod tests {
 
         let mut host_call = |method: &str, params: Value| match method {
             "folder.open" => Ok(json!({ "opened": true, "path": selected })),
+            "storage.get" => Ok(json!({ "value": null })),
             "storage.set" => {
                 storage_payload = Some(params);
                 Ok(json!({ "stored": true }))
@@ -605,13 +856,11 @@ mod tests {
         let result = dispatch(&request("project.open"), &mut host_call).expect("project.open");
 
         assert_eq!(result, json!({ "opened": true, "path": expected }));
-        assert_eq!(
-            storage_payload,
-            Some(json!({
-                "key": STATE_KEY,
-                "value": { "lastProjectPath": expected }
-            }))
-        );
+        let stored = storage_payload.expect("stored state");
+        assert_eq!(stored["key"], STATE_KEY);
+        assert_eq!(stored["value"]["lastProjectPath"], expected);
+        assert_eq!(stored["value"]["recentProjects"][0], expected);
+        assert_eq!(stored["value"]["projectUi"], json!({}));
 
         fs::remove_dir_all(directory).expect("remove test directory");
     }
@@ -663,7 +912,7 @@ mod tests {
         let result =
             dispatch(&request("project.restore"), &mut host_call).expect("project.restore");
 
-        assert_eq!(result, json!({ "available": false }));
+        assert_eq!(result, json!({ "available": false, "path": saved }));
     }
     #[test]
     fn project_list_sorts_directories_before_files() {
@@ -870,6 +1119,83 @@ mod tests {
         assert_eq!(error, "requested path is outside the open project");
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn touch_recent_project_deduplicates_and_caps_history() {
+        let mut state = StoredState::default();
+        for index in 0..20 {
+            touch_recent_project(&mut state, &format!("project-{index}"));
+        }
+        assert_eq!(state.recent_projects.len(), MAX_RECENT_PROJECTS);
+        assert_eq!(state.recent_projects[0], "project-19");
+
+        touch_recent_project(&mut state, "project-15");
+        assert_eq!(state.recent_projects[0], "project-15");
+        assert_eq!(
+            state.recent_projects.iter().filter(|value| value.as_str() == "project-15").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn project_ui_state_keeps_valid_paths_and_drops_stale_paths() {
+        let root = test_directory("ui-state");
+        let folder = root.join("src");
+        let file = folder.join("main.rs");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&file, "fn main() {}").unwrap();
+
+        let state = ProjectUiState {
+            expanded_paths: vec![
+                folder.to_string_lossy().into_owned(),
+                root.join("missing").to_string_lossy().into_owned(),
+            ],
+            selected_path: Some(file.to_string_lossy().into_owned()),
+            scroll_top: 12_000_000,
+        };
+
+        let normalized =
+            normalize_project_ui_state(&root.to_string_lossy(), state).expect("normalize state");
+        assert_eq!(normalized.expanded_paths.len(), 1);
+        assert_eq!(
+            normalized.selected_path.as_deref(),
+            Some(file.to_string_lossy().as_ref())
+        );
+        assert_eq!(normalized.scroll_top, 10_000_000);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn filename_filter_matches_nested_relative_paths() {
+        let root = test_directory("filter");
+        let nested = root.join("src").join("components");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("Sidebar.tsx"), "x").unwrap();
+        fs::write(root.join("README.md"), "x").unwrap();
+
+        let result =
+            filter_project_entries(&root.to_string_lossy(), "components").expect("filter project");
+        let matches = result["matches"].as_array().unwrap();
+        assert!(matches.iter().any(|entry| {
+            entry["relativePath"]
+                .as_str()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .contains("components")
+        }));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_state_with_only_last_project_path_still_parses() {
+        let value = json!({ "lastProjectPath": "C:\\Projects\\demo" });
+        let state: StoredState = serde_json::from_value(value).expect("parse legacy state");
+        assert_eq!(state.last_project_path.as_deref(), Some("C:\\Projects\\demo"));
+        assert!(state.recent_projects.is_empty());
+        assert!(state.project_ui.is_empty());
     }
 
 }
