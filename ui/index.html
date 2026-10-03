@@ -189,6 +189,61 @@
       margin: 4px 2px;
       background: var(--remotehand-border);
     }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1100;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(0,0,0,.48);
+    }
+    .modal-backdrop[hidden] { display: none; }
+    .modal {
+      width: min(360px, 100%);
+      padding: 14px;
+      border: 1px solid var(--remotehand-border);
+      border-radius: 8px;
+      background: var(--remotehand-surface);
+      box-shadow: 0 12px 34px rgba(0,0,0,.4);
+    }
+    .modal-title {
+      margin: 0 0 10px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .modal-message {
+      margin: 0 0 10px;
+      color: var(--remotehand-muted-text);
+      line-height: 1.4;
+      white-space: normal;
+    }
+    .modal-input {
+      width: 100%;
+      padding: 7px 8px;
+      border: 1px solid var(--remotehand-border);
+      border-radius: 6px;
+      background: var(--remotehand-input-background);
+      color: var(--remotehand-text);
+      outline: none;
+    }
+    .modal-input:focus { border-color: var(--remotehand-accent-border); }
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 7px;
+      margin-top: 12px;
+    }
+    .modal-action {
+      padding: 6px 10px;
+      border: 1px solid var(--remotehand-accent-border);
+      border-radius: 6px;
+      background: var(--remotehand-button-background);
+      color: var(--remotehand-text);
+      cursor: pointer;
+    }
+    .modal-action:hover { background: var(--remotehand-button-hover); }
   </style>
 </head>
 <body>
@@ -223,6 +278,17 @@
     </main>
   </div>
   <div id="contextMenu" class="context-menu" hidden></div>
+  <div id="modalBackdrop" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div id="modalTitle" class="modal-title"></div>
+      <div id="modalMessage" class="modal-message" hidden></div>
+      <input id="modalInput" class="modal-input" type="text" hidden>
+      <div class="modal-actions">
+        <button id="modalCancel" class="modal-action" type="button">Cancel</button>
+        <button id="modalOk" class="modal-action" type="button">OK</button>
+      </div>
+    </div>
+  </div>
   <script>
     const request = (method, params = null) => window.remotehand.request(method, params);
     const openProjectButton = document.getElementById("openProject");
@@ -234,6 +300,66 @@
     const treeWrap = document.getElementById("treeWrap");
     const treeEmpty = document.getElementById("treeEmpty");
     const contextMenu = document.getElementById("contextMenu");
+    const modalBackdrop = document.getElementById("modalBackdrop");
+    const modalTitle = document.getElementById("modalTitle");
+    const modalMessage = document.getElementById("modalMessage");
+    const modalInput = document.getElementById("modalInput");
+    const modalCancel = document.getElementById("modalCancel");
+    const modalOk = document.getElementById("modalOk");
+
+    let modalResolve = null;
+
+    function closeModal(value) {
+      if (modalBackdrop.hidden) return;
+      modalBackdrop.hidden = true;
+      const resolve = modalResolve;
+      modalResolve = null;
+      modalInput.value = "";
+      if (resolve) resolve(value);
+    }
+
+    function showInputDialog(title, initialValue = "") {
+      closeContextMenu();
+      modalTitle.textContent = title;
+      modalMessage.hidden = true;
+      modalMessage.textContent = "";
+      modalInput.hidden = false;
+      modalInput.value = initialValue;
+      modalCancel.hidden = false;
+      modalOk.textContent = "OK";
+      modalBackdrop.hidden = false;
+      requestAnimationFrame(() => {
+        modalInput.focus();
+        modalInput.select();
+      });
+      return new Promise((resolve) => { modalResolve = resolve; });
+    }
+
+    function showConfirmDialog(title, message) {
+      closeContextMenu();
+      modalTitle.textContent = title;
+      modalMessage.hidden = false;
+      modalMessage.textContent = message;
+      modalInput.hidden = true;
+      modalCancel.hidden = false;
+      modalOk.textContent = "Confirm";
+      modalBackdrop.hidden = false;
+      requestAnimationFrame(() => modalOk.focus());
+      return new Promise((resolve) => { modalResolve = resolve; });
+    }
+
+    function showMessageDialog(title, message) {
+      closeContextMenu();
+      modalTitle.textContent = title;
+      modalMessage.hidden = false;
+      modalMessage.textContent = message;
+      modalInput.hidden = true;
+      modalCancel.hidden = true;
+      modalOk.textContent = "OK";
+      modalBackdrop.hidden = false;
+      requestAnimationFrame(() => modalOk.focus());
+      return new Promise((resolve) => { modalResolve = resolve; });
+    }
 
     let projectPath = null;
     let selectedRow = null;
@@ -263,7 +389,7 @@
       try {
         await request("integration.open-editor", { path: entry.path });
       } catch (error) {
-        alert("Could not open in Editor: " + String(error));
+        await showMessageDialog("Open in Editor", "Could not open file: " + String(error));
       }
     }
 
@@ -276,7 +402,7 @@
     async function createEntry(kind, parent) {
       if (!projectPath || !parent) return;
       const label = kind === "file" ? "file" : "folder";
-      const name = prompt("New " + label + " name:");
+      const name = await showInputDialog("New " + (kind === "file" ? "File" : "Folder"));
       if (name === null || !name.trim()) return;
       try {
         await request(kind === "file" ? "project.create-file" : "project.create-folder", {
@@ -285,30 +411,34 @@
         });
         await loadProjectTree(projectPath);
       } catch (error) {
-        alert("Could not create " + label + ": " + String(error));
+        await showMessageDialog("Create " + label, "Could not create " + label + ": " + String(error));
       }
     }
 
     async function renameEntry(entry) {
       if (!entry) return;
-      const name = prompt("Rename to:", entry.name);
+      const name = await showInputDialog("Rename", entry.name);
       if (name === null || !name.trim() || name.trim() === entry.name) return;
       try {
         await request("project.rename", { path: entry.path, name });
         await loadProjectTree(projectPath);
       } catch (error) {
-        alert("Could not rename item: " + String(error));
+        await showMessageDialog("Rename", "Could not rename item: " + String(error));
       }
     }
 
     async function deleteEntry(entry) {
       if (!entry) return;
-      if (!confirm('Move "' + entry.name + '" to Recycle Bin/Trash?')) return;
+      const confirmed = await showConfirmDialog(
+        "Delete",
+        'Move "' + entry.name + '" to Recycle Bin/Trash?'
+      );
+      if (!confirmed) return;
       try {
         await request("project.delete", { path: entry.path });
         await loadProjectTree(projectPath);
       } catch (error) {
-        alert("Could not delete item: " + String(error));
+        await showMessageDialog("Delete", "Could not delete item: " + String(error));
       }
     }
 
@@ -317,7 +447,7 @@
       try {
         await request("project.copy-path", { path: entry.path });
       } catch (error) {
-        alert("Could not copy path: " + String(error));
+        await showMessageDialog("Copy Path", "Could not copy path: " + String(error));
       }
     }
 
@@ -547,8 +677,29 @@
     document.addEventListener("click", (event) => {
       if (!contextMenu.contains(event.target)) closeContextMenu();
     });
+    modalOk.addEventListener("click", () => {
+      if (!modalInput.hidden) closeModal(modalInput.value);
+      else closeModal(true);
+    });
+    modalCancel.addEventListener("click", () => closeModal(null));
+    modalBackdrop.addEventListener("click", (event) => {
+      if (event.target === modalBackdrop && !modalCancel.hidden) closeModal(null);
+    });
+    modalInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        closeModal(modalInput.value);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        closeModal(null);
+      }
+    });
+
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") closeContextMenu();
+      if (event.key === "Escape") {
+        if (!modalBackdrop.hidden) closeModal(null);
+        else closeContextMenu();
+      }
     });
     treeWrap.addEventListener("scroll", closeContextMenu);
 
