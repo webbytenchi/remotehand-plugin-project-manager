@@ -364,6 +364,7 @@
     let projectPath = null;
     let selectedRow = null;
     let selectedEntry = null;
+    const expandedPaths = new Set();
 
     function setProjectControls(enabled) {
       newFileButton.disabled = !enabled;
@@ -563,12 +564,12 @@
       let loaded = false;
       let expanded = false;
 
-      twisty.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        closeContextMenu();
-        selectEntry(row, entry);
-        if (expanded) {
+      async function setExpanded(nextExpanded, selectRow = true) {
+        if (selectRow) selectEntry(row, entry);
+
+        if (!nextExpanded) {
           expanded = false;
+          expandedPaths.delete(entry.path);
           children.hidden = true;
           twisty.textContent = "▶";
           twisty.setAttribute("aria-label", "Expand folder");
@@ -576,6 +577,7 @@
         }
 
         expanded = true;
+        expandedPaths.add(entry.path);
         children.hidden = false;
         twisty.textContent = "▼";
         twisty.setAttribute("aria-label", "Collapse folder");
@@ -604,12 +606,24 @@
           message.textContent = "Could not load folder: " + String(error);
           children.append(message);
         }
+      }
+
+      twisty.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        closeContextMenu();
+        await setExpanded(!expanded, true);
       });
+
+      if (expandedPaths.has(entry.path)) {
+        queueMicrotask(() => { void setExpanded(true, false); });
+      }
 
       return item;
     }
 
     async function loadProjectTree(path) {
+      const projectChanged = projectPath !== null && projectPath !== path;
+      if (projectChanged) expandedPaths.clear();
       projectPath = path;
       project.textContent = "Project: " + path;
       tree.hidden = false;
