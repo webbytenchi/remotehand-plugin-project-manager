@@ -36,8 +36,8 @@ struct HostRequest {
     message_type: String,
     request_id: u64,
     method: String,
-    #[serde(default)]
-    params: Value,
+    #[serde(default, rename = "params")]
+    _params: Value,
 }
 
 #[derive(Serialize)]
@@ -273,5 +273,130 @@ fn main() {
     if let Err(error) = run() {
         eprintln!("RemoteHand Project Manager error: {error}");
         std::process::exit(1);
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn request(method: &str) -> HostRequest {
+        HostRequest {
+            message_type: "host.request".to_string(),
+            request_id: 1,
+            method: method.to_string(),
+            _params: Value::Null,
+        }
+    }
+
+    fn test_directory(name: &str) -> std::path::PathBuf {
+        let suffix = TEST_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "remotehand-project-manager-{name}-{}-{suffix}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).expect("create test directory");
+        path
+    }
+
+    #[test]
+    fn project_open_cancellation_does_not_write_state() {
+        let mut calls = Vec::<String>::new();
+        let mut host_call = |method: &str, _params: Value| {
+            calls.push(method.to_string());
+            Ok(json!({ "opened": false }))
+        };
+
+        let result = dispatch(&request("project.open"), &mut host_call).expect("project.open");
+
+        assert_eq!(result, json!({ "opened": false }));
+        assert_eq!(calls, vec!["folder.open"]);
+    }
+
+    #[test]
+    fn project_open_validates_and_persists_selected_directory() {
+        let directory = test_directory("open");
+        let selected = directory.to_string_lossy().into_owned();
+        let expected = dunce::canonicalize(&directory)
+            .expect("canonicalize test directory")
+            .to_string_lossy()
+            .into_owned();
+        let mut storage_payload = None;
+
+        let mut host_call = |method: &str, params: Value| match method {
+            "folder.open" => Ok(json!({ "opened": true, "path": selected })),
+            "storage.set" => {
+                storage_payload = Some(params);
+                Ok(json!({ "stored": true }))
+            }
+            other => Err(format!("unexpected host method: {other}")),
+        };
+
+        let result = dispatch(&request("project.open"), &mut host_call).expect("project.open");
+
+        assert_eq!(result, json!({ "opened": true, "path": expected }));
+        assert_eq!(
+            storage_payload,
+            Some(json!({
+                "key": STATE_KEY,
+                "value": { "lastProjectPath": expected }
+            }))
+        );
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn project_restore_returns_saved_directory_when_available() {
+        let directory = test_directory("restore");
+        let saved = directory.to_string_lossy().into_owned();
+        let expected = dunce::canonicalize(&directory)
+            .expect("canonicalize test directory")
+            .to_string_lossy()
+            .into_owned();
+
+        let mut host_call = |method: &str, params: Value| {
+            assert_eq!(method, "storage.get");
+            assert_eq!(params, json!({ "key": STATE_KEY }));
+            Ok(json!({
+                "value": {
+                    "lastProjectPath": saved
+                }
+            }))
+        };
+
+        let result =
+            dispatch(&request("project.restore"), &mut host_call).expect("project.restore");
+
+        assert_eq!(result, json!({ "available": true, "path": expected }));
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn project_restore_handles_missing_directory_gracefully() {
+        let missing = std::env::temp_dir().join(format!(
+            "remotehand-project-manager-missing-{}-{}",
+            std::process::id(),
+            TEST_DIR_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let saved = missing.to_string_lossy().into_owned();
+
+        let mut host_call = |_method: &str, _params: Value| {
+            Ok(json!({
+                "value": {
+                    "lastProjectPath": saved
+                }
+            }))
+        };
+
+        let result =
+            dispatch(&request("project.restore"), &mut host_call).expect("project.restore");
+
+        assert_eq!(result, json!({ "available": false }));
     }
 }
