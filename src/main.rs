@@ -36,8 +36,8 @@ struct HostRequest {
     message_type: String,
     request_id: u64,
     method: String,
-    #[serde(default, rename = "params")]
-    _params: Value,
+    #[serde(default)]
+    params: Value,
 }
 
 #[derive(Serialize)]
@@ -155,6 +155,81 @@ fn validate_project_path(path: &str) -> Result<String, String> {
     Ok(canonical.to_string_lossy().into_owned())
 }
 
+fn saved_project_path(
+    host_call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
+) -> Result<Option<String>, String> {
+    let result = host_call("storage.get", json!({ "key": STATE_KEY }))?;
+    Ok(result
+        .get("value")
+        .and_then(|value| value.get("lastProjectPath"))
+        .and_then(Value::as_str)
+        .map(str::to_owned))
+}
+
+fn list_project_directory(root: &str, requested: Option<&str>) -> Result<Value, String> {
+    let root = dunce::canonicalize(Path::new(root))
+        .map_err(|error| format!("cannot open project {root}: {error}"))?;
+    if !root.is_dir() {
+        return Err("saved project path is not a directory".to_string());
+    }
+
+    let requested = requested.unwrap_or_else(|| root.to_str().unwrap_or(""));
+    let directory = dunce::canonicalize(Path::new(requested))
+        .map_err(|error| format!("cannot open project folder {requested}: {error}"))?;
+    if !directory.starts_with(&root) {
+        return Err("requested folder is outside the open project".to_string());
+    }
+    if !directory.is_dir() {
+        return Err("requested project path is not a directory".to_string());
+    }
+
+    let mut entries = Vec::new();
+    let read_dir = fs::read_dir(&directory)
+        .map_err(|error| format!("cannot list project folder {}: {error}", directory.display()))?;
+
+    for entry in read_dir {
+        let entry = entry.map_err(|error| format!("cannot read project entry: {error}"))?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| format!("cannot inspect project entry {}: {error}", path.display()))?;
+        let file_type = metadata.file_type();
+        let kind = if file_type.is_symlink() {
+            "symlink"
+        } else if file_type.is_dir() {
+            "directory"
+        } else if file_type.is_file() {
+            "file"
+        } else {
+            "other"
+        };
+
+        entries.push(json!({
+            "name": entry.file_name().to_string_lossy(),
+            "path": path.to_string_lossy(),
+            "kind": kind
+        }));
+    }
+
+    entries.sort_by(|left, right| {
+        let left_dir = left.get("kind").and_then(Value::as_str) == Some("directory");
+        let right_dir = right.get("kind").and_then(Value::as_str) == Some("directory");
+        right_dir.cmp(&left_dir).then_with(|| {
+            let left_name = left.get("name").and_then(Value::as_str).unwrap_or("");
+            let right_name = right.get("name").and_then(Value::as_str).unwrap_or("");
+            left_name
+                .to_ascii_lowercase()
+                .cmp(&right_name.to_ascii_lowercase())
+                .then_with(|| left_name.cmp(right_name))
+        })
+    });
+
+    Ok(json!({
+        "rootPath": root.to_string_lossy(),
+        "path": directory.to_string_lossy(),
+        "entries": entries
+    }))
+}
+
 fn dispatch(
     request: &HostRequest,
     host_call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
@@ -186,18 +261,20 @@ fn dispatch(
             Ok(json!({ "opened": true, "path": canonical }))
         }
         "project.restore" => {
-            let result = host_call("storage.get", json!({ "key": STATE_KEY }))?;
-            let path = result
-                .get("value")
-                .and_then(|value| value.get("lastProjectPath"))
-                .and_then(Value::as_str);
-            let Some(path) = path else {
+            let Some(path) = saved_project_path(host_call)? else {
                 return Ok(json!({ "available": false }));
             };
-            match validate_project_path(path) {
+            match validate_project_path(&path) {
                 Ok(canonical) => Ok(json!({ "available": true, "path": canonical })),
                 Err(_) => Ok(json!({ "available": false })),
             }
+        }
+        "project.list" => {
+            let Some(root) = saved_project_path(host_call)? else {
+                return Err("no project is open".to_string());
+            };
+            let requested = request.params.get("path").and_then(Value::as_str);
+            list_project_directory(&root, requested)
         }
         method => Err(format!("unsupported plugin method: {method}")),
     }
@@ -289,7 +366,7 @@ mod tests {
             message_type: "host.request".to_string(),
             request_id: 1,
             method: method.to_string(),
-            _params: Value::Null,
+            params: Value::Null,
         }
     }
 
@@ -399,4 +476,59 @@ mod tests {
 
         assert_eq!(result, json!({ "available": false }));
     }
+    #[test]
+    fn project_list_sorts_directories_before_files() {
+        let root = test_directory("list");
+        fs::create_dir_all(root.join("z-folder")).expect("create folder");
+        fs::create_dir_all(root.join("a-folder")).expect("create folder");
+        fs::write(root.join("b.txt"), "b").expect("write file");
+        fs::write(root.join("a.txt"), "a").expect("write file");
+
+        let saved = root.to_string_lossy().into_owned();
+        let mut host_call = |_method: &str, _params: Value| {
+            Ok(json!({
+                "value": {
+                    "lastProjectPath": saved
+                }
+            }))
+        };
+
+        let result = dispatch(&request("project.list"), &mut host_call).expect("project.list");
+        let names: Vec<&str> = result["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .map(|entry| entry["name"].as_str().expect("name"))
+            .collect();
+
+        assert_eq!(names, vec!["a-folder", "z-folder", "a.txt", "b.txt"]);
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn project_list_rejects_paths_outside_project_root() {
+        let root = test_directory("boundary-root");
+        let outside = test_directory("boundary-outside");
+        let saved = root.to_string_lossy().into_owned();
+        let outside_path = outside.to_string_lossy().into_owned();
+
+        let mut req = request("project.list");
+        req.params = json!({ "path": outside_path });
+
+        let mut host_call = |_method: &str, _params: Value| {
+            Ok(json!({
+                "value": {
+                    "lastProjectPath": saved
+                }
+            }))
+        };
+
+        let error = dispatch(&req, &mut host_call).expect_err("outside path must fail");
+        assert_eq!(error, "requested folder is outside the open project");
+
+        fs::remove_dir_all(root).expect("remove root test directory");
+        fs::remove_dir_all(outside).expect("remove outside test directory");
+    }
+
 }
