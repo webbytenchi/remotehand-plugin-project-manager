@@ -1,0 +1,95 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Project Manager</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; }
+    body {
+      padding: 24px;
+      background: var(--remotehand-background);
+      color: var(--remotehand-text);
+      font-family: var(--remotehand-ui-font-family, system-ui, sans-serif);
+      font-size: var(--remotehand-ui-font-size, 13px);
+    }
+    .shell {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .card {
+      width: min(620px, 100%);
+      padding: 24px;
+      border: 1px solid var(--remotehand-border);
+      border-radius: 12px;
+      background: var(--remotehand-surface);
+    }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    p { margin: 0 0 18px; color: var(--remotehand-muted-text); line-height: 1.5; }
+    button {
+      padding: 8px 12px;
+      border: 1px solid var(--remotehand-accent-border);
+      border-radius: 6px;
+      background: var(--remotehand-button-background);
+      color: var(--remotehand-text);
+      cursor: pointer;
+    }
+    button:hover { background: var(--remotehand-button-hover); }
+    button:disabled { opacity: .65; cursor: default; }
+    #project {
+      margin-top: 16px;
+      padding: 10px 12px;
+      border: 1px solid var(--remotehand-border);
+      border-radius: 6px;
+      background: var(--remotehand-input-background);
+      color: var(--remotehand-muted-text);
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <main class="card">
+      <h1>Project Manager</h1>
+      <p>Choose a local folder to open it as a RemoteHand project.</p>
+      <button id="openProject" type="button">Open Project Folder</button>
+      <div id="project">No project open.</div>
+    </main>
+  </div>
+  <script>
+    const request = (method, params = null) => window.remotehand.request(method, params);
+    const button = document.getElementById("openProject");
+    const project = document.getElementById("project");
+
+    async function restoreProject() {
+      try {
+        const result = await request("project.restore");
+        if (result && result.available) {
+          project.textContent = "Project: " + result.path;
+        }
+      } catch (error) {
+        console.warn("Project Manager restore failed:", error);
+      }
+    }
+
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const result = await request("project.open");
+        project.textContent = result && result.opened
+          ? "Project: " + result.path
+          : "Folder selection cancelled.";
+      } catch (error) {
+        project.textContent = "Could not open project: " + String(error);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    void restoreProject();
+  </script>
+</body>
+</html>
