@@ -8,7 +8,6 @@
     * { box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; }
     body {
-      padding: 20px;
       overflow: hidden;
       background: var(--remotehand-background);
       color: var(--remotehand-text);
@@ -17,31 +16,47 @@
     }
     .shell {
       height: 100%;
-      display: flex;
-      justify-content: center;
+      width: 100%;
     }
     .card {
-      width: min(760px, 100%);
+      width: 100%;
       height: 100%;
       min-height: 0;
       display: flex;
       flex-direction: column;
-      padding: 20px;
-      border: 1px solid var(--remotehand-border);
-      border-radius: 12px;
-      background: var(--remotehand-surface);
+      background: var(--remotehand-background);
     }
     .header {
+      min-height: 42px;
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 10px;
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--remotehand-border);
+      background: var(--remotehand-surface);
     }
-    .heading { min-width: 0; }
-    h1 { margin: 0 0 6px; font-size: 20px; }
-    p { margin: 0; color: var(--remotehand-muted-text); line-height: 1.45; }
+    .heading {
+      min-width: 0;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 15px;
+      white-space: nowrap;
+    }
+    p {
+      margin: 0;
+      color: var(--remotehand-muted-text);
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     button {
-      padding: 8px 12px;
+      padding: 6px 10px;
       border: 1px solid var(--remotehand-accent-border);
       border-radius: 6px;
       background: var(--remotehand-button-background);
@@ -52,30 +67,28 @@
     button:hover { background: var(--remotehand-button-hover); }
     button:disabled { opacity: .65; cursor: default; }
     #project {
-      margin-top: 14px;
-      padding: 9px 11px;
-      border: 1px solid var(--remotehand-border);
-      border-radius: 6px;
+      min-height: 30px;
+      padding: 6px 9px;
+      border-bottom: 1px solid var(--remotehand-border);
       background: var(--remotehand-input-background);
       color: var(--remotehand-muted-text);
-      word-break: break-word;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     #treeWrap {
       flex: 1;
       min-height: 0;
-      margin-top: 14px;
-      border: 1px solid var(--remotehand-border);
-      border-radius: 8px;
       background: var(--remotehand-input-background);
       overflow: auto;
     }
     #treeEmpty {
-      padding: 18px;
+      padding: 10px;
       color: var(--remotehand-muted-text);
     }
     .tree {
       margin: 0;
-      padding: 8px;
+      padding: 4px 2px;
       list-style: none;
       min-width: max-content;
     }
@@ -134,7 +147,7 @@
       <div class="header">
         <div class="heading">
           <h1>Project Manager</h1>
-          <p>Open a local folder as a project and browse its files.</p>
+          <p>Browse project files</p>
         </div>
         <button id="openProject" type="button">Open Project Folder</button>
       </div>
