@@ -651,6 +651,7 @@ fn paste_project_entries(
                 .map_err(|error| format!("cannot copy {}: {error}", source.display()))?;
         }
         pasted.push(json!({
+            "sourcePath": source.to_string_lossy(),
             "path": target.to_string_lossy(),
             "kind": if is_dir { "directory" } else { "file" }
         }));
