@@ -16,7 +16,8 @@
   "permissions": [
     "storage.plugin",
     "folders.open",
-    "plugins.open"
+    "plugins.open",
+    "clipboard.write"
   ],
   "contributes": {
     "sidebar": [
